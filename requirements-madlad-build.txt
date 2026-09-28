@@ -1,0 +1,7 @@
+# Install only in the separate preparation environment.
+-r requirements-madlad-runtime.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.8.0+cpu
+transformers==4.57.6
+huggingface-hub==0.36.0
+protobuf==6.33.5

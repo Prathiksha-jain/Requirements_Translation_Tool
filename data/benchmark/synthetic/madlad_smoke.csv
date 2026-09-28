@@ -1,0 +1,11 @@
+case_id,source_language,target_language,category,source_text,protected_terms_json,notes
+MAD-001,en,ja,NEGATION,The ECU shall not activate the warning lamp when vehicle speed is below 10 km/h.,"[""ECU""]",Synthetic integration evidence only; not approved translation.
+MAD-002,ja,en,GENERAL,警告灯は故障時に点灯しなければならない。,[],Synthetic integration evidence only; not approved translation.
+MAD-003,en,hi,GENERAL,The controller shall store the fault.,[],Synthetic integration evidence only; not approved translation.
+MAD-004,hi,en,GENERAL,नियंत्रक को चेतावनी दिखानी चाहिए।,[],Synthetic integration evidence only; not approved translation.
+MAD-005,en,es,COMPARISON,"REQ_BMS_102: If SOC < 10%, the BMS shall issue DTC P0A7F within 500 ms.","[""SOC"", ""BMS""]",Synthetic integration evidence only; not approved translation.
+MAD-006,es,en,GENERAL,El controlador no debe borrar el fallo.,[],Synthetic integration evidence only; not approved translation.
+MAD-007,en,zh-Hans,HEX_VALUE,The ECU shall transmit CAN_ID 0x7E0 every 100 ms.,"[""ECU""]",Synthetic integration evidence only; not approved translation.
+MAD-008,zh-Hans,en,GENERAL,控制器应显示警告。,[],Synthetic integration evidence only; not approved translation.
+MAD-009,zh-Hant,en,GENERAL,控制器應顯示警告。,[],Synthetic integration evidence only; not approved translation.
+MAD-010,en,zh-Hant,GENERAL,The controller shall display a warning.,[],Synthetic integration evidence only; not approved translation.

@@ -1,0 +1,3 @@
+# Optional local CPU inference only. Base dependencies remain separate.
+ctranslate2==4.8.2
+sentencepiece==0.2.2

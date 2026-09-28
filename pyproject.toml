@@ -1,0 +1,19 @@
+[project]
+name = "iast-requirements-translator"
+version = "0.1.0"
+description = "Local engineering translation platform foundation"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dynamic = ["dependencies"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-m 'not local_model and not qwen_local_model and not structured_local_model'"
+markers = ["local_model: explicit tests requiring the prepared local MADLAD model", "qwen_local_model: explicit tests requiring prepared local Qwen GGUF", "structured_local_model: explicit tests requiring structured local Qwen"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.packages.find]
+include = ["app", "app.*"]

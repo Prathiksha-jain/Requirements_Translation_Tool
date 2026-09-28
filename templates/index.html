@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ application_name }}</title>
+  <link rel="stylesheet" href="/static/prototype.css">
+  <script src="/static/prototype.js" defer></script>
+</head>
+<body>
+<header><div class="brand">IAST <span>ENGINEERING TOOLS</span></div><span class="local">Local Processing • No External Translation API</span></header>
+<main>
+  <div class="intro"><p class="eyebrow">INTERNAL PROTOTYPE</p><h1>{{ application_name }}</h1><p>Local Engineering Translation &amp; Review</p></div>
+  <form id="translation-form" class="card">
+    <div class="card-heading"><h2>Translate a requirement</h2><span class="badge">Draft output · Human review required</span></div>
+    <div class="language-row">
+      <label>Source Language<select id="source-language" required>{% for code, name in languages.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}</select></label>
+      <button type="button" id="swap" class="secondary" aria-label="Swap languages">⇄</button>
+      <label>Target Language<select id="target-language" required>{% for code, name in languages.items() %}<option value="{{ code }}" {% if code == 'ja' %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+      <label>Engine<select id="engine"><option value="qwen">Qwen — Structured Local</option></select></label>
+    </div>
+    <p class="hint">English ↔ Japanese, Chinese, Hindi or Spanish. Select the source language explicitly.</p>
+    <label for="source-text">Requirement / Text</label>
+    <textarea id="source-text" rows="6" required maxlength="20000" placeholder="REQ_BMS_102: If SOC &lt; 10%, the BMS shall issue DTC P0A7F within 500 ms."></textarea>
+    <label for="protected-terms">Protected Terms <span class="optional">optional</span></label>
+    <input id="protected-terms" placeholder="ECU, CAN, AUTOSAR, AEB" aria-describedby="terms-help">
+    <p id="terms-help" class="hint">Optional terms that must remain unchanged, separated by commas.</p>
+    <div class="actions"><button id="translate" type="submit">Translate Locally</button><button id="clear" type="button" class="secondary">Clear</button><span id="activity" role="status" aria-live="polite">Checking local model availability…</span></div>
+    <p id="error" role="alert" hidden></p>
+  </form>
+  <section id="result" class="card" hidden aria-label="Translation result">
+    <div class="card-heading"><h2>Translation result</h2><span class="badge" id="result-status"></span></div>
+    <div class="results"><div><h3>Original</h3><pre id="original"></pre></div><div><h3>Translation</h3><pre id="translated"></pre><button id="copy" class="secondary" type="button">Copy Translation</button></div></div>
+    <div class="integrity"><h3>Engineering Integrity</h3><p id="integrity"></p><p class="hint">Token preservation does not verify meaning. Review negation, obligation, conditions and grammar.</p></div>
+    <p id="timing" class="hint"></p>
+    <details><summary>Technical Details</summary><dl><dt>Engine</dt><dd id="detail-engine"></dd><dt>Prompt version</dt><dd id="detail-prompt"></dd><dt>Protected source</dt><dd><pre id="protected-source"></pre></dd><dt>Canonical reconstructed translation</dt><dd><pre id="canonical"></pre></dd></dl></details>
+  </section>
+  <footer>Text is processed locally and is not saved automatically. This prototype requires engineering review.</footer>
+</main>
+</body></html>

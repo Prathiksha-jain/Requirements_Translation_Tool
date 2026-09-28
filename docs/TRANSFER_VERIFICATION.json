@@ -1,0 +1,12 @@
+{
+  "relocated_runtime_smoke": "passed",
+  "different_path_with_spaces": true,
+  "health": 200,
+  "homepage_form": "present",
+  "native_runtime_imports": [
+    "llama_cpp 0.3.19",
+    "ctranslate2 4.8.2"
+  ],
+  "destination_machine_tested": false,
+  "note": "Model inference previously verified on source computer; different destination hardware remains untested."
+}

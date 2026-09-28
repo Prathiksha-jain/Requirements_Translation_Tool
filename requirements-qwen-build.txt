@@ -1,0 +1,10 @@
+# Separate preparation environment, never required for runtime.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.8.0+cpu
+transformers==4.57.6
+huggingface-hub==0.36.0
+numpy==2.4.6
+PyYAML==6.0.3
+tqdm==4.70.1
+sentencepiece==0.2.2
+protobuf==6.33.5
