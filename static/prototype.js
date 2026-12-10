@@ -32,6 +32,7 @@ el('translation-form').onsubmit = async event => {
     el('result-status').textContent = data.status;
     el('integrity').textContent = data.protected_count ? `✓ Protected engineering values preserved (${data.protected_count})\n${data.canonical_integrity_passed ? '✓ Canonical integrity check passed' : ''}` : 'No protected engineering values detected';
     el('timing').textContent = `Translation time: ${data.translation_seconds.toFixed(1)} s` + (data.model_load_seconds ? ` · Model load: ${data.model_load_seconds.toFixed(1)} s` : '');
+    if (data.inference_seconds != null) el('timing').textContent += ` · Prompt/inference: ${data.inference_seconds.toFixed(1)} s · Complete request: ${data.request_seconds.toFixed(1)} s`;
     el('detail-engine').textContent = data.engine_id; el('detail-prompt').textContent = data.prompt_version;
     el('protected-source').textContent = data.protected_source; el('canonical').textContent = data.canonical_translation;
     el('copy').textContent = 'Copy Translation'; el('result').hidden = false;

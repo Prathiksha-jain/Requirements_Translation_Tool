@@ -303,3 +303,106 @@ No free-form Prompt A/B fallback is permitted. Engine instances are reused per a
 The browser is a local Jinja/CSS/vanilla-JavaScript form over the real service API.
 Output remains an engineering-review draft. Fixed slot order is a linguistic
 limitation, not evidence of semantic accuracy. See STRUCTURED_TRANSLATION.md.
+
+## ADR-025 — Movable protected slots in a whole-requirement response
+
+Supersedes ADR-024's fixed-order reconstruction for the normal Qwen prototype.
+The model returns `{"parts":[{"t":"prose"},{"s":"S2"},{"t":"prose"},{"s":"S1"},{"t":""}]}`
+under constrained decoding. Named IDs may be reordered, but must form an exact permutation of expected IDs.
+Original values are local validation context, never model prompt content. Python
+validates raw-value leakage before inserting canonical markers. The existing final
+protector integrity check/restoration remains authoritative and unchanged. One
+unit makes one inference call; model loading remains cached. Prompt v2 is concise,
+whole-sentence, and preserves the old prompts for traceability. Structural validity
+is not proof of grammatical, logical, timing or modality correctness.
+
+## ADR-026 — Whole-sentence English target
+
+For target English, the existing cached Qwen adapter uses one plain-text completion
+over the complete canonical protected source. Qwen controls sentence order; Python
+checks exact placeholder counts, corrupted variants, raw-value leakage and visible
+wrappers before TranslationService performs its existing final integrity check
+and exact restoration. No repair, second inference, JSON grammar or fallback occurs.
+Other targets retain ADR-025. The original direct Qwen evaluation path remains intact.
+English uses greedy decoding, a source-token-derived budget capped at 1024 and the
+existing context/thread settings. The same runtime and lock serve both paths.
+Atomic protection now includes DTC plus code and English second/seconds units;
+relationship words remain unprotected. This is not a semantic accuracy guarantee.
+
+## ADR-027 — Semantic hints on English model-facing placeholders
+
+ProtectedSpan derives a small SemanticType from its existing match category and
+the shared unit definitions: ID, TIME, VALUE, DTC, EXPR. TranslationRequest carries
+these types alongside local-only original values. No literal identifier lists,
+language-specific rules, or example-specific repairs are used.
+The English adapter encodes canonical markers as `__IAST_TIME_0001__`, etc.,
+using the same source-order IDs. One whole-sentence plain-text generation can move
+them. The protection codec demands an exact typed-token multiset and rejects
+namespace corruption before converting back to canonical markers. Existing raw
+value/wrapper checks and service integrity/restoration still run. No English word
+order is constructed or corrected in Python. Non-English routes remain ordered-slot.
+Code-shaped identifiers with ==, !=, >= or <= and a simple code/numeric operand
+are atomic EXPR spans, before explicit-term/identifier matching. Natural-language
+relationships remain exposed. This is a conservative recognizer, not a code parser.
+GPU offload is explicitly configured through QWEN_GPU_LAYERS (default 0; -1 requests
+all layers). A compatible locally installed runtime is required; no runtime or
+model download occurs. Metadata records a GPU request, not proof of actual offload.
+
+## ADR-028 — Local text-PDF review workflow
+
+PdfTextExtractor owns deterministic page/block extraction through PyMuPDF. Line
+wraps within one extracted block are joined, but separate blocks/pages are never
+merged. Source filename, page and block reference accompany every semantic unit.
+Blank/image-only pages fail explicitly; OCR is a future separate extractor.
+Simple relative font-size heuristics preserve extractable headings; complex
+layout reading order requires human review. No PDF actions, links or embedded
+programs are executed.
+
+PdfJobManager uses one in-process worker and the existing PrototypeTranslator,
+TranslationService, typed protection and cached Qwen runtime. Independent failures
+are recorded per unit. Reviews are explicit; edits revoke approval unless approved
+in the same request, and protected values must remain exact. PDF export requires
+all units approved. Escaped plain text is reflowed with source-page markers and
+page numbers; no source assets, model traces or internal placeholders are exported.
+MuPDF operations are serialized by a dedicated lock. There is no database/queue
+service or automatic text history. This prototype requires one Uvicorn worker.
+## ADR-029 — Authoritative persisted PDF review state
+
+This supersedes ADR-028's in-memory/combined-review orchestration. Each UUID job
+directory holds source.pdf, state.json and (after export) translated_en.pdf.
+PdfJobStore validates state and atomically replaces JSON after flush/fsync. All
+operations reload that state under one process lock; no in-memory job dictionary
+competes with it. Counters and review status are derived, not independently stored.
+
+Each stable page/block unit retains immutable initial machine_translation and one
+current_translation used for display, editing, approval and export. Save and approve
+are separate routes. Saving exact text (including unfinished drafts) revokes approval.
+Approval validates the persisted current text, never the initial machine value.
+Revision checks reject stale browser writes/approvals. Validation rejection preserves
+the saved edit. Export reloads and validates every approved current value, generates
+a real file atomically, and download verifies that file before buffering bytes.
+Edits invalidate prior output. The body uses a bundled monospace font to prevent
+ligatures from changing technical text extraction. No external fonts/assets load.
+
+Multipart upload validates/extracts before acceptance; invalid, encrypted or zero-text
+documents never become translation jobs. Existing conservative paragraph extraction
+is retained. One sequential worker uses the unchanged shared PrototypeTranslator and
+TranslationService with cached Qwen. Only output/placeholder contract errors receive
+one retry. All exhausted failures stay visible and the job reaches review_required.
+Manual text can resolve any failed unit through the same save/approval gate.
+
+Saved reviews survive process restart. Interrupted unfinished units become failed
+for human recovery; completed units remain. Retention expires after the last state
+update, excluding active jobs. Shutdown does not erase saved state. This remains a
+single-user, single-Uvicorn-worker local prototype, not a distributed job service.
+
+Browser/API contract:
+- POST /api/v1/pdf/jobs: multipart file and source_language.
+- GET /api/v1/pdf/jobs/{job_id} or /review: authoritative progress/review data.
+- PATCH /api/v1/pdf/jobs/{job_id}/units/{unit_id}: current_translation and revision.
+- POST /api/v1/pdf/jobs/{job_id}/approve: selected unit IDs with saved revisions.
+- POST /api/v1/pdf/jobs/{job_id}/export: generate from all approved saved values.
+- GET /api/v1/pdf/jobs/{job_id}/download: real application/pdf bytes.
+- DELETE /api/v1/pdf/jobs/{job_id}: remove inactive local job artifacts.
+
+There is no combined PATCH /review or raw-body upload compatibility path.

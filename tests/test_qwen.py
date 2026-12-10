@@ -53,6 +53,12 @@ def boundary(monkeypatch):
 def test_missing_model(tmp_path):
     with pytest.raises(ModelNotInstalledError): QwenTranslationEngine(tmp_path)
 
+
+def test_gpu_configuration_forwarded_without_loading_real_model(artifacts, boundary):
+    engine = QwenTranslationEngine(artifacts, decoding=QwenDecoding(n_gpu_layers=-1))
+    assert boundary.instances[-1].options['n_gpu_layers'] == -1
+    assert engine.metadata.device == 'gpu_requested'
+
 @pytest.mark.parametrize("change", ["manifest", "hash", "size", "magic", "extra", "revision", "quantization"])
 def test_bad_artifacts(artifacts, change):
     path=artifacts/"model_manifest.json"

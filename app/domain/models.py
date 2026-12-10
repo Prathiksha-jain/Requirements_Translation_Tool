@@ -3,7 +3,7 @@ from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator, model_validator
 
-from app.domain.enums import Language, SourceType
+from app.domain.enums import Language, SourceType, SemanticType
 from app.domain.languages import require_supported_pair
 
 NonBlankString = Annotated[str, StringConstraints(min_length=1, pattern=r"\S")]
@@ -44,6 +44,10 @@ class TranslationUnit(DomainModel):
 class TranslationRequest(DomainModel):
     """An engine receives exactly one validated semantic unit."""
     unit: TranslationUnit
+    # Span metadata from the service protection result. The English adapter may expose
+    # ID/DTC/EXPR values inside immutable anchors; all values remain validation context.
+    protected_values: tuple[NonBlankString, ...] = ()
+    protected_semantics: tuple[SemanticType, ...] = ()
 
 
 class TranslationResult(DomainModel):

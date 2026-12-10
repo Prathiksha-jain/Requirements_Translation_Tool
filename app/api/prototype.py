@@ -5,7 +5,7 @@ from pydantic import Field, model_validator
 from app.domain.models import DomainModel, NonBlankString, TranslationUnit
 from app.domain.enums import Language
 from app.domain.languages import require_supported_pair
-from app.domain.exceptions import TranslationEngineError, InputTooLongError, ModelNotInstalledError, ModelIntegrityError
+from app.domain.exceptions import TranslationEngineError, InputTooLongError, ModelNotInstalledError, ModelIntegrityError, EngineOutputError
 from app.protection.exceptions import ProtectionError, PlaceholderIntegrityError
 from app.translation.structured.slots import StructuredOutputError
 from app.web.prototype import PrototypeTranslator
@@ -44,6 +44,8 @@ def translate(payload: PrototypeRequest, translator: Annotated[PrototypeTranslat
         code, message, status = "model_unavailable", "Local Qwen model is not available or could not be verified.", 503
     except StructuredOutputError:
         code, message, status = "structured_output_error", "The local model did not return a valid translation structure.", 422
+    except EngineOutputError:
+        code, message, status = "output_rejected", "Translation rejected because the local output did not satisfy the translation safety contract.", 422
     except PlaceholderIntegrityError:
         code, message, status = "integrity_error", "Translation rejected because protected engineering information could not be preserved safely.", 422
     except ProtectionError:

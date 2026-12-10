@@ -30,6 +30,15 @@ class Settings(BaseSettings):
     qwen_max_tokens: int = Field(default=512, ge=64)
     # This baseline machine has four physical cores, verified during preparation.
     qwen_threads: int = Field(default=4, gt=0)
+    qwen_batch_size: int = Field(default=512, ge=32, le=4096)
+    qwen_gpu_layers: int = Field(default=0, ge=-1)
+    pdf_work_dir: Path = PROJECT_ROOT / 'local_data' / 'pdf_jobs'
+    pdf_max_upload_mb: int = Field(default=20, ge=1, le=100)
+    pdf_max_pages: int = Field(default=100, ge=1)
+    pdf_max_units: int = Field(default=1000, ge=1)
+    pdf_max_characters: int = Field(default=500000, ge=1)
+    pdf_max_jobs: int = Field(default=4, ge=1)
+    pdf_retention_seconds: int = Field(default=86400, ge=60)
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",

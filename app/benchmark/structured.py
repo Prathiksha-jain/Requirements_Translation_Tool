@@ -4,11 +4,12 @@ from app.benchmark.models import BenchmarkResult, BenchmarkRun
 from app.benchmark.runner import BenchmarkRunner
 from app.translation.structured.engine import StructuredMetadata
 from app.translation.structured.trace import capture_trace
+from app.translation.structured.ordered import OrderedTranslation
 
 class StructuredBenchmarkResult(BenchmarkResult):
     result_schema_version: Literal[2] = 2
     raw_model_output: str | None = None
-    structured_translation: dict[str,str] | None = None
+    structured_translation: dict[str,str] | OrderedTranslation | None = None
     canonical_translation: str | None = None
 
 class StructuredBenchmarkRun(BenchmarkRun):

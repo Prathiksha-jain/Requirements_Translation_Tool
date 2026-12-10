@@ -33,7 +33,9 @@ class TranslationService:
         protected_unit = TranslationUnit.model_validate({
             **original.model_dump(), "source_text": protection.protected_text,
         })
-        request = TranslationRequest(unit=protected_unit)
+        request = TranslationRequest(unit=protected_unit,
+            protected_values=tuple(span.original_text for span in protection.protected_spans),
+            protected_semantics=tuple(span.semantic_type for span in protection.protected_spans))
         try:
             engine_result = self._engine.translate(request)
             # Optional local observer preserves pre-restoration output, including

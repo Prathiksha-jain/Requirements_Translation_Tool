@@ -37,10 +37,11 @@ def test_application_slots():
 @pytest.fixture
 def engine(artifacts,boundary,monkeypatch):
     monkeypatch.setattr(StructuredQwenEngine,"_install_chat_handler",lambda self:None)
-    sys.modules["llama_cpp"].LlamaGrammar=SimpleNamespace(from_json_schema=lambda text,**kw:json.loads(text))
+    sys.modules["llama_cpp"].LlamaGrammar=SimpleNamespace(from_string=lambda text,**kw:text)
     def completion(runtime,**kwargs):
         runtime.calls.append(kwargs)
-        values={k:v.get("enum",[" translated "])[0] for k,v in kwargs["grammar"]["properties"].items()}
+        count=kwargs['grammar'].splitlines()[0].count('slot')
+        values={'parts':[{'t':(' translated ' if i==0 else '')} if i%2==0 else {'s':f'S{(i+1)//2}'} for i in range(2*count+1)]}
         return {"choices":[{"message":{"content":json.dumps(values)},"finish_reason":"stop"}]}
     monkeypatch.setattr(boundary,"create_chat_completion",completion,raising=False)
     return StructuredQwenEngine(artifacts)
@@ -75,6 +76,6 @@ def test_capture_scope(engine):
 
 def test_unchanged_prose_rejected(engine, boundary, monkeypatch):
     text = unit().source_text
-    monkeypatch.setattr(boundary,"create_chat_completion",lambda *a,**kw:{"choices":[{"message":{"content":json.dumps({"translation":text})},"finish_reason":"stop"}]})
+    monkeypatch.setattr(boundary,"create_chat_completion",lambda *a,**kw:{"choices":[{"message":{"content":json.dumps({"parts":[{'t':text}]})},"finish_reason":"stop"}]})
     with pytest.raises(StructuredOutputError,match="SEGMENT_CONTENT_ERROR"):
         engine.translate(TranslationRequest(unit=unit()))

@@ -43,7 +43,7 @@ def test_service_engine_receives_only_protected_text(payload: dict[str, Any]) ->
     submitted = engine.requests[0].unit
     assert submitted.source_text == (
         "__IAST_P0001__: If __IAST_P0002__ __IAST_P0003__, the __IAST_P0004__ "
-        "shall issue DTC __IAST_P0005__ within __IAST_P0006__."
+        "shall issue __IAST_P0005__ within __IAST_P0006__."
     )
     assert submitted.source_reference == unit.source_reference
     assert submitted.unit_id == unit.unit_id

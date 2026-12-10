@@ -1,39 +1,82 @@
+{% macro icon(name, extra='') -%}<svg class="icon {{ extra }}" aria-hidden="true" focusable="false"><use href="#icon-{{ name }}"></use></svg>{%- endmacro %}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#087f83">
   <title>{{ application_name }}</title>
-  <link rel="stylesheet" href="/static/prototype.css">
+  <link rel="stylesheet" href="/static/prototype.css?v=workspace-3">
   <script src="/static/prototype.js" defer></script>
+  <script src="/static/pdf.js" defer></script>
+  <script src="/static/workspace.js" defer></script>
 </head>
 <body>
-<header><div class="brand">IAST <span>ENGINEERING TOOLS</span></div><span class="local">Local Processing • No External Translation API</span></header>
-<main>
-  <div class="intro"><p class="eyebrow">INTERNAL PROTOTYPE</p><h1>{{ application_name }}</h1><p>Local Engineering Translation &amp; Review</p></div>
-  <form id="translation-form" class="card">
-    <div class="card-heading"><h2>Translate a requirement</h2><span class="badge">Draft output · Human review required</span></div>
-    <div class="language-row">
-      <label>Source Language<select id="source-language" required>{% for code, name in languages.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}</select></label>
-      <button type="button" id="swap" class="secondary" aria-label="Swap languages">⇄</button>
-      <label>Target Language<select id="target-language" required>{% for code, name in languages.items() %}<option value="{{ code }}" {% if code == 'ja' %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
-      <label>Engine<select id="engine"><option value="qwen">Qwen — Structured Local</option></select></label>
-    </div>
-    <p class="hint">English ↔ Japanese, Chinese, Hindi or Spanish. Select the source language explicitly.</p>
-    <label for="source-text">Requirement / Text</label>
-    <textarea id="source-text" rows="6" required maxlength="20000" placeholder="REQ_BMS_102: If SOC &lt; 10%, the BMS shall issue DTC P0A7F within 500 ms."></textarea>
-    <label for="protected-terms">Protected Terms <span class="optional">optional</span></label>
-    <input id="protected-terms" placeholder="ECU, CAN, AUTOSAR, AEB" aria-describedby="terms-help">
-    <p id="terms-help" class="hint">Optional terms that must remain unchanged, separated by commas.</p>
-    <div class="actions"><button id="translate" type="submit">Translate Locally</button><button id="clear" type="button" class="secondary">Clear</button><span id="activity" role="status" aria-live="polite">Checking local model availability…</span></div>
-    <p id="error" role="alert" hidden></p>
-  </form>
-  <section id="result" class="card" hidden aria-label="Translation result">
-    <div class="card-heading"><h2>Translation result</h2><span class="badge" id="result-status"></span></div>
-    <div class="results"><div><h3>Original</h3><pre id="original"></pre></div><div><h3>Translation</h3><pre id="translated"></pre><button id="copy" class="secondary" type="button">Copy Translation</button></div></div>
-    <div class="integrity"><h3>Engineering Integrity</h3><p id="integrity"></p><p class="hint">Token preservation does not verify meaning. Review negation, obligation, conditions and grammar.</p></div>
-    <p id="timing" class="hint"></p>
-    <details><summary>Technical Details</summary><dl><dt>Engine</dt><dd id="detail-engine"></dd><dt>Prompt version</dt><dd id="detail-prompt"></dd><dt>Protected source</dt><dd><pre id="protected-source"></pre></dd><dt>Canonical reconstructed translation</dt><dd><pre id="canonical"></pre></dd></dl></details>
-  </section>
-  <footer>Text is processed locally and is not saved automatically. This prototype requires engineering review.</footer>
-</main>
+<a class="skip-link" href="#main-content">Skip to workspace</a>
+<svg class="icon-library" aria-hidden="true" focusable="false">
+  <symbol id="icon-translate" viewBox="0 0 24 24"><path d="M3 5h12M9 3v2m3 0c-.7 5-3.7 8.5-8 11M5 9c1 2.5 3 4.7 6 6m2 6 4.5-12L22 21m-7.5-4h6"/></symbol>
+  <symbol id="icon-document" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v6h6M8 13h8m-8 4h6"/></symbol>
+  <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  <symbol id="icon-swap" viewBox="0 0 24 24"><path d="M4 7h16m-4-4 4 4-4 4M20 17H4m4-4-4 4 4 4"/></symbol>
+  <symbol id="icon-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+  <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="icon-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 4-4 7-8 9-4-2-8-5-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="icon-upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+  <symbol id="icon-tag" viewBox="0 0 24 24"><path d="m3 3 9 .1L21 12l-9 9-8.9-9L3 3Z"/><circle cx="8" cy="8" r="1"/></symbol>
+  <symbol id="icon-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="icon-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.1"/></symbol>
+</svg>
+<div class="app-shell">
+  <aside class="sidebar" aria-label="Workspace navigation">
+    <a class="brand" href="#main-content" aria-label="IAST translation workspace">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="m7 23 6-14h5l-6 14Zm9 0 6-14h4l-6 14Z" fill="currentColor"/></svg></span>
+      <span class="brand-name">IAST<span>ENGINEERING TOOLS</span></span>
+    </a>
+    <div class="nav-group"><p class="nav-caption">WORKSPACE</p><nav class="workspace-nav" aria-label="Translation workflows">
+      <a class="is-active" href="#translation-form" aria-current="location">{{ icon('translate') }}<span>Text translation</span>{{ icon('arrow', 'nav-arrow') }}</a>
+      <a href="#pdf-workflow">{{ icon('document') }}<span>PDF translation</span>{{ icon('arrow', 'nav-arrow') }}</a>
+    </nav></div>
+    <div class="sidebar-note"><span class="note-icon">{{ icon('lock') }}</span><strong>Local by design.</strong><p>Your text and documents are processed on this device.</p><span class="note-caption"><span class="status-dot"></span>No external translation API</span></div>
+    <p class="sidebar-footer">Built for engineering clarity.</p>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div class="breadcrumb">{{ icon('grid') }}<span>Workspace</span><span class="breadcrumb-separator">/</span><strong>Requirements translator</strong></div><span class="local-pill"><span class="status-dot"></span>Local processing</span></header>
+    <main id="main-content" tabindex="-1">
+      <section class="intro" aria-labelledby="workspace-title"><div><p class="eyebrow">Local Engineering Translation &amp; Review</p><h1 id="workspace-title">Requirements, translated.</h1><p class="intro-description">A focused workspace for technical translation. Your engineering details, preserved.</p></div><div class="language-summary">{{ icon('translate') }}<span><strong>{{ languages|length }} languages</strong><small>One local workspace</small></span></div></section>
+      <form id="translation-form" class="card translation-card">
+        <div class="card-heading"><div class="section-title"><span class="section-icon">{{ icon('translate') }}</span><div><span class="section-kicker">TEXT WORKSPACE</span><h2>Translate a requirement</h2></div></div><span class="badge review-badge"><span></span>Engineering review required</span></div>
+        <div class="language-row">
+          <label for="source-language">Source language<select id="source-language" required>{% for code, name in languages.items() %}<option value="{{ code }}" {% if code == 'ja' %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+          <button type="button" id="swap" class="secondary swap-button" aria-label="Swap languages" title="Swap languages">{{ icon('swap') }}</button>
+          <label for="target-language">Translate to<select id="target-language" required>{% for code, name in languages.items() %}<option value="{{ code }}" {% if code == 'en' %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+          <label for="engine" class="engine-field">Translation engine<select id="engine"><option value="qwen">Qwen — Local</option></select></label>
+        </div>
+        <p class="hint direction-hint">English ↔ Japanese, Chinese, Hindi or Spanish. Select your source language.</p>
+        <div class="source-editor"><div class="editor-heading"><label for="source-text">Source text</label><span>Requirement / Text</span></div><textarea id="source-text" rows="6" required maxlength="20000" aria-describedby="source-count" placeholder="Paste a requirement or a paragraph to translate…"></textarea><div class="editor-footer"><span>{{ icon('lock') }}Processed locally on your device</span><span id="source-count">0 characters</span></div></div>
+        <div class="protected-field"><label for="protected-terms">Protected Terms <span class="optional">optional</span></label><div class="input-with-icon">{{ icon('tag') }}<input id="protected-terms" placeholder="Add names or technical terms to keep unchanged" aria-describedby="terms-help"></div><p id="terms-help" class="hint">Separate terms with commas. Engineering identifiers and values are also checked automatically.</p></div>
+        <div class="form-footer"><div class="actions"><button id="translate" type="submit">Translate Locally {{ icon('arrow') }}</button><button id="clear" type="button" class="secondary">Clear</button></div><span id="activity" class="runtime-status" role="status" aria-live="polite">Checking local model availability…</span></div>
+        <p id="error" class="error-message" role="alert" hidden></p>
+      </form>
+      <section id="result" class="card" hidden aria-label="Translation result">
+        <div class="card-heading"><div class="section-title"><span class="section-icon">{{ icon('check') }}</span><div><span class="section-kicker">GENERATED DRAFT</span><h2>Translation result</h2></div></div><span class="badge" id="result-status"></span></div>
+        <div class="results"><div class="result-panel"><div class="panel-heading"><h3>Original</h3><span class="panel-caption">SOURCE</span></div><pre id="original"></pre></div><div class="result-panel translated-panel"><div class="panel-heading"><h3>Translation</h3><button id="copy" class="secondary compact-button" type="button">Copy Translation</button></div><pre id="translated"></pre></div></div>
+        <div class="integrity"><span class="integrity-icon">{{ icon('shield') }}</span><div><h3>Engineering integrity</h3><p id="integrity"></p><p class="hint">Technical preservation does not verify meaning. Review conditions, negation, obligations and grammar.</p></div></div><p id="timing" class="hint timing"></p>
+        <details><summary>Technical details</summary><dl><dt>Engine</dt><dd id="detail-engine"></dd><dt>Prompt version</dt><dd id="detail-prompt"></dd><dt>Protected source</dt><dd><pre id="protected-source"></pre></dd><dt>Canonical reconstructed translation</dt><dd><pre id="canonical"></pre></dd></dl></details>
+      </section>
+      <section id="pdf-workflow" class="card pdf-card">
+        <div class="card-heading"><div class="section-title"><span class="section-icon">{{ icon('document') }}</span><div><span class="section-kicker">DOCUMENT WORKSPACE</span><h2>PDF Translation</h2></div></div><span class="badge">PDF to English</span></div>
+        <form id="pdf-form"><div class="pdf-upload-grid"><div class="pdf-upload-main">
+          <div class="pdf-settings"><label for="pdf-source">Source language<select id="pdf-source">{% for code, name in languages.items() %}{% if code != 'en' %}<option value="{{ code }}">{{ name }}</option>{% endif %}{% endfor %}</select></label><div class="target-label"><span>Translate to</span><strong>English {{ icon('check') }}</strong></div></div>
+          <label class="upload-zone" for="pdf-file"><input id="pdf-file" type="file" accept=".pdf,application/pdf" required aria-label="PDF document" aria-describedby="pdf-upload-help"><span class="upload-icon">{{ icon('upload') }}</span><strong id="pdf-file-name">Choose a PDF document</strong><span id="pdf-file-meta">Select a text-based PDF from your device</span><span class="browse-button">{{ icon('document') }}Browse files</span></label>
+          <p id="pdf-upload-help" class="hint">Text-based PDFs only; no OCR. Output is reflowed English text. Original diagrams, table layouts and page design are not reproduced.</p>
+        </div><aside class="workflow-guide" aria-label="Document workflow"><p class="guide-caption">FROM SOURCE TO SIGN-OFF</p><ol><li><span>1</span><div><strong>Upload your document</strong><p>Select the source language and PDF.</p></div></li><li><span>2</span><div><strong>Translate &amp; review</strong><p>Compare each requirement. Edit and save corrections.</p></div></li><li><span>3</span><div><strong>Approve &amp; download</strong><p>Approve reviewed text to generate your English PDF.</p></div></li></ol><p class="guide-note">{{ icon('shield') }}You're in control of the final result.</p></aside></div>
+          <div class="actions pdf-form-actions"><button id="pdf-start" type="submit">Start Local Translation {{ icon('arrow') }}</button><button id="pdf-delete" type="button" class="secondary danger-button" hidden>Delete local job</button><a id="pdf-download" class="download-button" href="#pdf-review" hidden>{{ icon('document') }}Generate / Download English PDF</a></div>
+        </form>
+        <p id="pdf-progress" class="progress-message" role="status" aria-live="polite"></p><p id="pdf-error" class="error-message" role="alert" hidden></p>
+        <div class="document-note">{{ icon('info') }}<p>Review every source/English pair before approval. Saved edits survive refresh and server restart until the local job's retention period expires. Check extraction and reading order during review.</p></div>
+        <section id="pdf-review" hidden aria-label="PDF translation review"><div class="review-heading"><span class="section-kicker">ENGINEERING REVIEW</span><h3 id="pdf-review-title">Review English translations</h3></div><p id="pdf-review-summary" class="review-summary" role="status"></p><div class="actions review-actions"><button id="pdf-save-all" type="button" class="secondary">Save all edits</button><button id="pdf-approve-all" type="button" class="secondary">Approve all saved units</button></div><p class="hint">Review every translation, not just its status. Approval requires exact engineering values; a note cannot replace a failed requirement. Edits revoke approval. Meaning still requires your review.</p><div id="pdf-units"></div></section>
+      </section>
+      <footer class="page-footer"><span>IAST <span class="footer-divider">/</span> Requirements Translator</span><span>{{ icon('lock') }}Local processing. Engineering review required.</span></footer>
+    </main>
+  </div>
+</div>
 </body></html>

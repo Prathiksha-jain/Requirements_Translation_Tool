@@ -7,11 +7,15 @@ Hindi, and Spanish.
 
 ## Current status
 
-The text prototype now runs real local Qwen structured translation through the
+The text prototype runs local Qwen translation through the
 browser and `POST /api/v1/translate`. It supports explicit languages, protected
 terms, safe rejection, integrity details, copying results and clearing the form.
-Outputs are drafts requiring engineering review. Fixed protected-slot order can
-affect grammar; token preservation does not establish semantic correctness.
+Outputs are drafts requiring engineering review. Protected slots can move for
+target-language grammar; token preservation does not establish semantic correctness.
+English targets use one whole-sentence, plain-text completion with generic typed
+placeholder hints and strict validation before canonical restoration. Other targets retain ordered-slot translation. English is the
+default target; all six languages remain selectable. Quality and speed of the new
+English path await manual testing; no real-model evaluation was run for this change.
 
 ## Run the Prototype
 
@@ -33,7 +37,58 @@ languages. Input is not automatically saved. Keep this prototype on localhost.
 
 See [structured translation](docs/STRUCTURED_TRANSLATION.md) for safety limits.
 
-## Earlier foundation
+## PDF to English PDF
+
+Install the current dependencies with `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`,
+then use the startup command above with **one Uvicorn worker**.
+Open **PDF Translation**, choose the source language, upload a digitally generated
+PDF, and select **Start Local Translation**. Progress updates while blocks are
+translated sequentially using the same cached Qwen engine as manual text.
+When processing finishes, the review panel opens with every source/English pair.
+Failed blocks remain visible and can be resolved by entering English text.
+Use **Save edit** (or **Save all edits**), refresh to confirm the saved text, then
+use **Approve unit** or **Approve all saved units** after checking every unit.
+Save and approval are separate actions. Download is blocked until all units are
+approved. Saving any edit revokes that unit's approval and invalidates the old PDF.
+Approval and export also verify that recognized source engineering values remain
+exact with the same occurrence counts. Incomplete drafts may be saved, but notes
+that omit protected identifiers/measurements cannot be approved as translations.
+These checks do not prove meaning; conditions and actor/action relationships still
+require human review. The English prompt separates instructions from source text
+and uses the explicitly selected source language; no automatic detection is added.
+Click **Generate / Download English PDF** to generate and download the complete document.
+The app never silently omits failed blocks or substitutes untranslated source.
+Use **Delete local job** when finished. Refreshing the browser reconnects to
+the latest job in that tab; its random ID also appears in the URL for bookmarking.
+Only the ID is stored in session storage, not document text. A stale tab cannot
+overwrite newer edits; reload the review if a revision conflict is reported.
+
+Output is a newly typeset PDF, not a recreation of the source layout. Images,
+diagrams and table geometry are excluded. Complex columns/table text and headings
+need careful extraction review. A page without meaningful extractable text blocks
+the document with an OCR-required message, including mixed text/image-only PDFs.
+Large blocks are not arbitrarily split; over-limit units require manual resolution.
+
+Uploads are capped at 20 MB, 100 pages, 1000 blocks and 500,000 extracted characters
+by default. `PDF_*` settings in `.env.example` configure limits and retention.
+Each generated job directory contains `source.pdf`, atomic `state.json`, and
+`translated_en.pdf` after generation. `machine_translation` preserves initial output;
+`current_translation` is the only editable, approved and exported value. Saved edits
+survive browser refresh and server restart. Jobs expire 24 hours after their last
+state update by default; active translation jobs are exempt. Shutdown retains jobs.
+A cleanup worker retries expired artifacts every 30 seconds; stale uploads from
+an interrupted process are also cleaned on startup/periodic cleanup. Downloaded
+files are under the user's control. Download before expiry. Interrupted translation
+jobs reopen for review: finished units remain, unfinished units require human text.
+The shared English adapter permits one retry for placeholder inventory failures only,
+using token-only validation feedback. PDF jobs do not add an outer retry.
+
+PyMuPDF is the single local PDF library for extraction, output and rendering. It
+is dual licensed under AGPL/commercial terms; review those terms before distributing
+this application. No OCR, cloud service, runtime model download or external PDF
+assets are used. Real translation quality remains subject to engineering review.
+
+### Earlier foundation
 
 Domain contracts and local mock architecture are implemented:
 - Six explicit language codes and ten English-pivot directions.

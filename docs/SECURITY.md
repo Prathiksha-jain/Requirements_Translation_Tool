@@ -85,3 +85,34 @@ Rejected raw output, including any unexpected reasoning tags, is confidential lo
 benchmark evidence only. It is not accepted as translated document content. Keep
 these artifacts in approved internal storage. Existing socket guards remain active;
 they do not constitute OS-level network isolation or production security approval.
+# PDF job privacy and limits
+
+PDF processing remains local. Uploads have bounded byte/page/block/text counts and
+a bounded in-process queue. User filenames are display metadata only: generated
+UUID directories contain a fixed source.pdf filename. No external links, embedded
+actions or remote assets are followed. Output HTML is escaped text and is rendered
+locally; it cannot import document-provided assets or scripts.
+
+Valid source PDFs and review state are stored locally in generated job directories.
+Invalid uploads are removed before a translation job is accepted. Atomic state.json
+writes preserve saved edits across refresh/restart. These files contain confidential
+text in plaintext: restrict filesystem access. Retention starts at the last state
+update; active processing is exempt. Cleanup runs every 30 seconds and at startup.
+Shutdown retains saved jobs. A hard crash requires a later application run to clean
+expired artifacts; this is not secure erasure. Backups/downloads remain outside
+application retention. An in-flight inference is not forcibly interrupted.
+
+Use localhost and one server worker. The document endpoints are not authenticated;
+do not expose this prototype to untrusted LAN users. Existing authentication and
+authorization requirements before multi-user deployment still apply. Protected
+token checks do not prove English accuracy. Human approval is mandatory for export.
+## PDF review/export update
+
+Explicit approval is required for every unit before export. Failed translations
+remain visible for manual resolution. Review text is escaped during rendering;
+internal placeholder syntax and code fences cannot be approved. Approval/export
+require recognized source engineering values to retain exact occurrence counts.
+Human edits are not automatically verified as English or semantically correct. Session storage
+holds only the opaque job ID. Generated PDFs use fixed filenames within UUID
+directories and are invalidated on edit and removed on deletion/expiry. Diagnostic logs contain exception types and generated
+job/unit IDs, not requirement text, model output or personal filesystem paths.

@@ -36,7 +36,8 @@ class QwenTranslationEngine:
             self._runtime = llama_cpp.Llama(
                 model_path=str(model_dir / "model.gguf"), n_ctx=self.decoding.context_size,
                 n_threads=self.decoding.threads, n_threads_batch=self.decoding.threads,
-                n_gpu_layers=0, seed=self.decoding.seed, verbose=False,
+                n_batch=self.decoding.batch_size,
+                n_gpu_layers=self.decoding.n_gpu_layers, seed=self.decoding.seed, verbose=False,
             )
             metadata = self._runtime.metadata
             if metadata.get("general.architecture") != "qwen3" or str(metadata.get("general.file_type")) != "17":
@@ -46,7 +47,8 @@ class QwenTranslationEngine:
         except Exception as exc:
             raise TranslationEngineError("Cannot load local Qwen runtime; verify optional dependencies and artifacts.") from exc
         self.metadata = QwenMetadata(model=manifest, prompt_id=prompt_id, prompt_sha256=prompt_hash,
-            decoding_configuration=self.decoding, model_load_duration_ms=(perf_counter()-start)*1000)
+            decoding_configuration=self.decoding, model_load_duration_ms=(perf_counter()-start)*1000,
+            device="cpu" if self.decoding.n_gpu_layers == 0 else "gpu_requested")
 
     def translate(self, request: TranslationRequest) -> TranslationResult:
         request = TranslationRequest.model_validate(request)

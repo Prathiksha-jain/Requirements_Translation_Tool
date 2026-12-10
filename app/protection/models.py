@@ -1,10 +1,11 @@
 """Immutable span metadata and structured placeholder integrity results."""
 from enum import StrEnum
-from typing import Self
+from typing import Annotated, Self
 
 from pydantic import Field, model_validator
 
 from app.domain.models import DomainModel
+from app.domain.enums import SemanticType
 
 
 class ProtectionCategory(StrEnum):
@@ -19,6 +20,7 @@ class ProtectionCategory(StrEnum):
     URL = "url"
     EMAIL = "email"
     EXPLICIT_TERM = "explicit_term"
+    CODE_EXPRESSION = "code_expression"
 
 
 def placeholder_for(index: int) -> str:
@@ -33,6 +35,20 @@ class ProtectedSpan(DomainModel):
     category: ProtectionCategory
     start_position: int = Field(ge=0)
     end_position: int = Field(gt=0)
+
+    @property
+    def semantic_type(self) -> SemanticType:
+        from app.protection.patterns import NUMBER_UNIT, TIME_UNITS
+        if self.category == ProtectionCategory.DTC:
+            return SemanticType.DTC
+        if self.category in (ProtectionCategory.CODE_EXPRESSION, ProtectionCategory.COMPARISON_VALUE):
+            return SemanticType.EXPR
+        if self.category == ProtectionCategory.NUMBER_WITH_UNIT:
+            match = NUMBER_UNIT.fullmatch(self.original_text)
+            return SemanticType.TIME if match and match.group('unit') in TIME_UNITS else SemanticType.VALUE
+        if self.category in (ProtectionCategory.PERCENTAGE, ProtectionCategory.HEX_VALUE, ProtectionCategory.VERSION):
+            return SemanticType.VALUE
+        return SemanticType.ID
 
     @model_validator(mode="after")
     def validate_length(self) -> Self:
@@ -68,12 +84,22 @@ class ProtectionResult(DomainModel):
         return self
 
 
+class LiteralMultiplicity(DomainModel):
+    """Exact occurrence totals for one source literal, identified only by slots."""
+    token_ids: tuple[Annotated[str, Field(pattern=r"^__IAST_P[0-9]{4}__$")], ...] = Field(min_length=1)
+    expected_count: int = Field(ge=1)
+    actual_count: int = Field(ge=0)
+
+
 class PlaceholderIntegrityReport(DomainModel):
     missing: tuple[str, ...] = ()
     duplicated: tuple[str, ...] = ()
     unknown: tuple[str, ...] = ()
     suspicious: tuple[str, ...] = ()
+    changed: tuple[str, ...] = ()
+    literal_multiplicity: tuple[LiteralMultiplicity, ...] = ()
 
     @property
     def is_valid(self) -> bool:
-        return not (self.missing or self.duplicated or self.unknown or self.suspicious)
+        return not (self.missing or self.duplicated or self.unknown or self.suspicious
+                    or self.changed or self.literal_multiplicity)

@@ -49,3 +49,9 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+# Synthetic PDF rendering checks, never customer documents.
+tmp/pdfs/
+
+# Local scratch and generated verification output.
+/tmp/
+/output/

@@ -35,3 +35,11 @@ class SourceType(StrEnum):
     XLSX_CELL = "xlsx_cell"
     PDF_BLOCK = "pdf_block"
     OCR_BLOCK = "ocr_block"
+
+
+class SemanticType(StrEnum):
+    ID = "ID"
+    DTC = "DTC"
+    TIME = "TIME"
+    VALUE = "VALUE"
+    EXPR = "EXPR"

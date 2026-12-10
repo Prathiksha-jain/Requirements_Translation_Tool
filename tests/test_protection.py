@@ -59,7 +59,7 @@ def test_comparison_is_one_complete_span(expression: str) -> None:
 def test_identifiers_and_comparison_do_not_overlap() -> None:
     result = PROTECTOR.protect("VehicleSpeed_kph >= 80 km/h")
     assert [s.original_text for s in result.protected_spans] == [
-        "VehicleSpeed_kph", ">= 80 km/h",
+        "VehicleSpeed_kph >= 80 km/h",
     ]
 
 
