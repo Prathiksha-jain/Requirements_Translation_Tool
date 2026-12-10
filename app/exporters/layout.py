@@ -21,6 +21,8 @@ import pymupdf
 from app.documents.pdf import PDF_LOCK
 from app.documents.state import PdfJob, PdfUnit, UnitLayout
 from app.domain.enums import language_display_name
+from app.protection.exceptions import ProtectionError
+from app.protection.protector import EngineeringTokenProtector
 
 PAGE_MARGIN = 14.0
 MIN_READABLE_SCALE = 0.6
@@ -47,8 +49,22 @@ def _css(layout: UnitLayout) -> str:
             f'font-style:{"italic" if layout.italic else "normal"};}}')
 
 
+def _keep_values_together(text: str) -> str:
+    """No line break inside an engineering value ("100 ms", ">= 5 km/h")."""
+    try:
+        spans = EngineeringTokenProtector().protect(text).protected_spans
+    except ProtectionError:
+        return text
+    chars = list(text)
+    for span in spans:
+        for index in range(span.start_position, span.end_position):
+            if chars[index] == ' ':
+                chars[index] = '\u00a0'
+    return ''.join(chars)
+
+
 def _html(text: str) -> str:
-    return '<body>' + escape(text).replace('\n', '<br>') + '</body>'
+    return '<body>' + escape(_keep_values_together(text)).replace('\n', '<br>') + '</body>'
 
 
 def _obstacles(page: pymupdf.Page, units: list[PdfUnit]) -> list[Obstacle]:

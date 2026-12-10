@@ -77,5 +77,5 @@ def test_capture_scope(engine):
 def test_unchanged_prose_rejected(engine, boundary, monkeypatch):
     text = unit().source_text
     monkeypatch.setattr(boundary,"create_chat_completion",lambda *a,**kw:{"choices":[{"message":{"content":json.dumps({"parts":[{'t':text}]})},"finish_reason":"stop"}]})
-    with pytest.raises(StructuredOutputError,match="SEGMENT_CONTENT_ERROR"):
+    with pytest.raises(StructuredOutputError,match="COPIED_SOURCE"):
         engine.translate(TranslationRequest(unit=unit()))

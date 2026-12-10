@@ -1,4 +1,5 @@
 """Qwen structured adapter; grammar controls shape, Python owns protected slots."""
+import re
 from pathlib import Path
 from typing import Literal
 from time import perf_counter
@@ -10,8 +11,24 @@ from app.translation.structured import ordered_prompt as prompt
 from app.translation.structured.slots import split_source, StructuredOutputError
 from app.translation.structured.ordered import abstract_source, ordered_grammar, parse_ordered, reconstruct_ordered
 from app.translation.structured.trace import StructuredTrace, observe
-from app.translation.language_quality import (language_problem, modality_problem,
+from app.translation.language_quality import (boundary_problem, language_problem, modality_problem,
     protected_prose, redundancy_problem)
+from app.protection.patterns import CANONICAL_PLACEHOLDER
+
+UNSPACED_LANGUAGES = frozenset(("ja", "zh-Hans", "zh-Hant"))
+
+
+def space_slots(canonical: str, target_language: str) -> str:
+    """Keep word spacing around values in space-separated languages.
+
+    The model sometimes returns {"t":"von"},{"s":"S1"} without the space, which
+    would print "von0x00". Only a missing space between a letter and a slot is
+    added; no text is changed. Japanese and Chinese do not use spaces.
+    """
+    if target_language in UNSPACED_LANGUAGES:
+        return canonical
+    canonical = re.sub(r"(?<=[^\W\d_])(?=__IAST_P[0-9]{4}__)", " ", canonical)
+    return re.sub(r"(?<=__)(?<=__IAST_P[0-9]{4}__)(?=[^\W\d_])", " ", canonical)
 
 MAX_ATTEMPTS = 2
 RETRYABLE_CODES = frozenset(("SEGMENT_CONTENT_ERROR", "SEGMENT_SCHEMA_ERROR", "COPIED_SOURCE",
@@ -24,7 +41,8 @@ RETRY_REASONS = {
     "WRONG_LANGUAGE": "it was written in the source language instead of the target language.",
     "UNIT_DUPLICATED": "it added a unit word after a slot that already contains its unit. Do not add any unit word next to such a slot.",
     "COMPARISON_DUPLICATED": "it added a comparison word next to a slot that already contains its comparison operator. Do not add such words.",
-    "MODALITY_WEAKENED": "the source states a mandatory requirement (shall/must) but the translation lost the obligation. Use the mandatory modal form required for the target language.",
+    "MODALITY_WEAKENED": "the source states a mandatory requirement (shall/must) but the translation lost the obligation in at least one statement. Use the mandatory modal form for every mandatory statement.",
+    "COMPARISON_BOUNDARY": "it changed a strict comparison (more than / less than / exceeds) into an inclusive one (at least / at most, 以上 / 以下, 이상 / 이하) or the reverse. Keep the exact boundary.",
 }
 
 class StructuredDecoding(QwenDecoding):
@@ -135,11 +153,7 @@ class StructuredQwenEngine(QwenTranslationEngine):
             raise StructuredOutputError("OUTPUT_LIMIT",raw)
         translated = parse_ordered(raw, plan, request.protected_values)
         canonical = reconstruct_ordered(plan, translated)
-        if canonical == unit.source_text and any(
-            any(c.isalpha() for c in segment.source_text) for segment in plan.segments
-        ):
-            # Exact copying is not an accepted cross-language translation.
-            raise StructuredOutputError("SEGMENT_CONTENT_ERROR", raw)
+        canonical = space_slots(canonical, str(unit.target_language))
         if not canonical.strip():
             raise StructuredOutputError("SEGMENT_CONTENT_ERROR",raw)
         source_prose = protected_prose(unit.source_text, canonical=True)
@@ -149,5 +163,8 @@ class StructuredQwenEngine(QwenTranslationEngine):
         if problem:
             raise StructuredOutputError(problem, raw)
         observe(StructuredTrace(raw_model_output=raw,structured_translation=translated,canonical_translation=canonical, **timing))
-        soft = modality_problem(source_prose, target_prose, str(unit.source_language), str(unit.target_language))
+        # Exact copies are judged by language_problem above, which accepts
+        # short words that are spelled the same in both languages ("Signal").
+        soft = (modality_problem(source_prose, target_prose, str(unit.source_language), str(unit.target_language))
+                or boundary_problem(source_prose, target_prose, str(unit.source_language), str(unit.target_language)))
         return canonical, soft

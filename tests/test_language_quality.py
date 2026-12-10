@@ -3,7 +3,7 @@ import pytest
 
 from app.translation.framing import split_frame
 from app.translation.language_quality import (
-    has_obligation, language_problem, modality_problem, protected_prose,
+    boundary_problem, has_obligation, language_problem, modality_problem, protected_prose,
     redundancy_problem, review_warnings,
 )
 
@@ -128,3 +128,48 @@ def test_review_warnings_on_restored_text():
 def test_split_frame(text, prefix, body):
     assert split_frame(text) == (prefix, body)
     assert ''.join(split_frame(text)) == text
+
+
+def test_every_obligation_counts():
+    source = 'The ECU shall activate the lamp. The lamp shall remain active until release.'
+    assert modality_problem(source, 'ECUはランプを点灯しなければならない。ランプは解放まで保持される。', 'en', 'ja') == 'MODALITY_WEAKENED'
+    assert modality_problem(source, 'ECUはランプを点灯しなければならない。ランプは解放まで点灯し続けなければならない。', 'en', 'ja') is None
+
+
+@pytest.mark.parametrize(('source', 'target', 'src', 'tgt', 'code'), [
+    ('If the speed is greater than 5 km/h, stop.', '速度が5 km/h以上の場合、停止する。', 'en', 'ja', 'COMPARISON_BOUNDARY'),
+    ('for more than 2 s', '2 s以上継続したとき', 'en', 'ja', 'COMPARISON_BOUNDARY'),
+    ('if the voltage is below 9 V', '电压不高于9 V时', 'en', 'zh-Hans', 'COMPARISON_BOUNDARY'),
+    ('속도가 5 km/h 이상이면', 'If the speed exceeds 5 km/h', 'ko', 'en', 'COMPARISON_BOUNDARY'),
+    ('If the speed is greater than 5 km/h, stop.', '速度が5 km/hを超える場合、停止する。', 'en', 'ja', None),
+    ('If the speed is at least 5 km/h, stop.', '速度が5 km/h以上の場合、停止する。', 'en', 'ja', None),
+    ('if the voltage is below 9 V', '电压低于9 V时', 'en', 'zh-Hans', None),
+    ('Send the frame over CAN.', 'CANでフレームを送信する。', 'en', 'ja', None),
+])
+def test_comparison_boundary(source, target, src, tgt, code):
+    assert boundary_problem(source, target, src, tgt) == code
+
+
+def test_slot_spacing_for_space_languages():
+    from app.translation.structured.engine import space_slots
+    assert space_slots('von__IAST_P0001__bis__IAST_P0002__.', 'de') == 'von __IAST_P0001__ bis __IAST_P0002__.'
+    assert space_slots('値__IAST_P0001__から', 'ja') == '値__IAST_P0001__から'
+    assert space_slots('(__IAST_P0001__)', 'es') == '(__IAST_P0001__)'
+
+
+@pytest.mark.parametrize(('text', 'target', 'expected'), [
+    ('0x00 to 0x01', 'ja', '0x00～0x01'),
+    ('0 km/h to 250 km/h', 'de', '0 km/h bis 250 km/h'),
+    ('9 V - 16 V', 'hi', '9 V से 16 V तक'),
+    ('0x00～0x01', 'en', '0x00 to 0x01'),
+    ('0 to 250 km/h', 'ja', None),  # "0" alone is not a protected value: the model translates it.
+    ('Set 0x00 to 0x01', 'ja', None),
+])
+def test_literal_range(text, target, expected):
+    from app.translation.framing import literal_range
+    assert literal_range(text, target) == expected
+
+
+def test_stray_foreign_character_in_latin_output():
+    assert problem('If the vehicle speed is greater than 5 km/h, stop the lamp.',
+                   'Wenn die Fahrzeugg专geschwindigkeit größer als 5 km/h ist, die Lampe stoppen.', 'en', 'de') == 'WRONG_SCRIPT'

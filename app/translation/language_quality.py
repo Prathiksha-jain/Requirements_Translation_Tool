@@ -149,6 +149,12 @@ def language_problem(source_prose: str, target_prose: str, source_language: str,
         foreign = letters - profile.get("latin", 0)
         if foreign > 0.1 * letters:
             return "WRONG_SCRIPT"
+        # A single stray CJK/Hangul/Devanagari character inside Latin prose
+        # ("Fahrzeugg专geschwindigkeit") is corrupted output, not a translation.
+        source_profile = script_profile(source_prose)
+        if any(profile.get(script) and not source_profile.get(script)
+               for script in ("han", "kana", "hangul", "devanagari")):
+            return "WRONG_SCRIPT"
         if source_language in LATIN_LANGUAGES:
             scores = latin_language_scores(target_prose)
             words = len(_WORD.findall(target_prose))
@@ -306,12 +312,63 @@ def has_obligation(text: str, language: str) -> bool:
     return bool(pattern and pattern.search(text))
 
 
+def obligation_count(text: str, language: str) -> int:
+    pattern = _OBLIGATION.get(language)
+    return len(pattern.findall(text)) if pattern else 0
+
+
 def modality_problem(source: str, target: str, source_language: str,
                      target_language: str) -> str | None:
+    """Every source obligation needs obligation wording in the translation.
+
+    Counted per occurrence, so "X shall ... Y shall ..." translated with only
+    one obligation is caught. Extra target obligations are never flagged:
+    some languages repeat the modal for readability.
+    """
     if source_language not in _OBLIGATION or target_language not in _OBLIGATION:
         return None
-    if has_obligation(source, source_language) and not has_obligation(target, target_language):
+    if obligation_count(target, target_language) < obligation_count(source, source_language):
         return "MODALITY_WEAKENED"
+    return None
+
+
+# Inclusive (>=, <=) versus strict (>, <) comparison wording. 以上/以下 and
+# 이상/이하 include the boundary; translating "more than 2 s" as "2 s以上"
+# silently changes the requirement.
+STRICT = {
+    "en": r"\b(?:greater than|more than|higher than|exceeds?|exceeding|above|less than|fewer than|lower than|below)\b",
+    "ja": r"超え|超過|超|より大きい|より小さい|より長い|より短い|を上回|を下回|未満",
+    "zh-Hans": r"(?<!不)(?:大于|小于|超过|低于|高于|长于|短于)",
+    "zh-Hant": r"(?<!不)(?:大於|小於|超過|低於|高於|長於|短於)",
+    "ko": r"초과|미만|보다 크|보다 작|보다 길|보다 짧",
+}
+INCLUSIVE = {
+    "en": r"\b(?:at least|at most|or more|or greater|or higher|or less|or lower|or fewer|not less than|not more than|no less than|no more than|minimum of|maximum of)\b",
+    "ja": r"以上|以下",
+    "zh-Hans": r"以上|以下|不低于|不高于|不少于|不多于|至少|至多|不小于|不大于",
+    "zh-Hant": r"以上|以下|不低於|不高於|不少於|不多於|至少|至多|不小於|不大於",
+    "ko": r"이상|이하",
+}
+_STRICT = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in STRICT.items()}
+_INCLUSIVE = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in INCLUSIVE.items()}
+
+
+def _boundary_kind(text: str, language: str) -> str | None:
+    strict = bool(_STRICT[language].search(text))
+    inclusive = bool(_INCLUSIVE[language].search(text))
+    if strict == inclusive:
+        return None  # None of either, or both: nothing reliable to compare.
+    return "strict" if strict else "inclusive"
+
+
+def boundary_problem(source: str, target: str, source_language: str,
+                     target_language: str) -> str | None:
+    if source_language not in _STRICT or target_language not in _STRICT:
+        return None
+    before = _boundary_kind(source, source_language)
+    after = _boundary_kind(target, target_language)
+    if before and after and before != after:
+        return "COMPARISON_BOUNDARY"
     return None
 
 
@@ -321,7 +378,8 @@ WARNING_TEXT = {
     "WRONG_LANGUAGE": "The translation appears to be in the source language, not the target language.",
     "UNIT_DUPLICATED": "A unit word is repeated after a value that already includes its unit (for example '200 ms 秒').",
     "COMPARISON_DUPLICATED": "A comparison word is repeated beside a value that already includes its operator (for example '≥ 50 km/h 以上').",
-    "MODALITY_WEAKENED": "The source states an obligation (shall/must), but no obligation wording was found in the translation.",
+    "MODALITY_WEAKENED": "The source states an obligation (shall/must) more often than the translation does; a mandatory statement may have been weakened.",
+    "COMPARISON_BOUNDARY": "Comparison boundary changed: 'more than / less than' (strict) and 'at least / at most' (inclusive, 以上/以下/이상/이하) are not interchangeable.",
 }
 
 
@@ -357,7 +415,8 @@ def review_warnings(source: str, target: str, source_language: str,
             codes.append(redundancy)
     except ProtectionError:
         pass
-    modality = modality_problem(source, target, source_language, target_language)
-    if modality:
-        codes.append(modality)
+    for check in (modality_problem, boundary_problem):
+        found = check(protected_prose(source), protected_prose(target), source_language, target_language)
+        if found:
+            codes.append(found)
     return [WARNING_TEXT[code] for code in codes]

@@ -18,7 +18,7 @@ from app.documents.state import PdfJob, PdfUnit
 from app.documents.unitization import document_units
 from app.documents.store import PdfJobStore
 from app.web.prototype import PrototypeTranslator
-from app.translation.framing import split_frame
+from app.translation.framing import literal_range, split_frame
 from app.translation.language_quality import review_warnings
 
 logger = logging.getLogger(__name__)
@@ -144,6 +144,9 @@ class PdfJobManager:
         # A leading requirement ID, section number or bullet is kept verbatim
         # and outside the model input, so it cannot move inside the sentence.
         prefix, body = split_frame(item.original_text)
+        ranged = literal_range(body, str(job.target_language))
+        if ranged is not None:
+            return prefix + ranged
         unit = TranslationUnit(unit_id=item.unit_id, source_text=body,
             source_language=job.source_language, target_language=job.target_language, source_reference={
                 'source_type': 'pdf_block', 'document_id': job.job_id,
