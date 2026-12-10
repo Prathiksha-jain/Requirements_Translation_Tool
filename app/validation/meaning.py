@@ -13,12 +13,17 @@ from app.domain.enums import language_display_name
 
 VERDICTS = ("same", "minor", "different")
 JUDGE_SYSTEM = """You check translations of automotive engineering requirements.
-You get an ORIGINAL requirement and a BACK-TRANSLATION, both in {language}. The back-translation was made by translating a translation of the original back into {language}, so wording, word order and synonyms will differ; ignore those.
-Decide whether the translation kept the meaning. Report only differences that would change how an engineer implements or tests the requirement:
-missing or added conditions or actions; negation; obligation strength (shall / should / may / shall not); numbers, units, limits, signal or state names; comparison direction and whether a boundary is included; timing (within / after / until / while / for); who performs an action; AND/OR logic and condition scope.
-Answer "same" when the meaning matches, "minor" for small nuance differences that do not change implementation, "different" for any difference from the list above.
-Write each issue as one short English sentence. Return only JSON."""
-JUDGE_USER = "ORIGINAL:\n{original}\n\nBACK-TRANSLATION:\n{back}"
+You get the ORIGINAL requirement in {language}, its TRANSLATION, and a BACK-TRANSLATION of that translation into {language}.
+Compare the meaning of the ORIGINAL with the TRANSLATION, using the BACK-TRANSLATION to help you read it. Ignore wording, word order, synonyms and style.
+Go through the ORIGINAL phrase by phrase and report only differences that would change how an engineer implements or tests the requirement:
+- a missing or added condition, action, object or qualifier (for example auxiliary, both, each, all, consecutive, only, again);
+- negation; obligation strength (shall / should / may / shall not);
+- numbers, units, limits, signal, state or component names;
+- comparison direction and whether a boundary is included (more than vs at least);
+- timing (within / after / until / while / for / starting from); who performs an action; AND/OR logic and condition scope.
+Answer "same" when nothing from this list differs, "minor" for a small nuance that does not change implementation, and "different" only when you can name a concrete difference from the list. Never report a difference you cannot point to in the text.
+Write each issue as one short English sentence naming the phrase. Return only JSON."""
+JUDGE_USER = "ORIGINAL:\n{original}\n\nTRANSLATION:\n{translation}\n\nBACK-TRANSLATION:\n{back}"
 JUDGE_GRAMMAR = r'''
 root ::= "{\"verdict\":\"" verdict "\",\"issues\":[" issues? "]}"
 verdict ::= "same" | "minor" | "different"
@@ -28,10 +33,11 @@ char ::= [^"\\\x00-\x1f] | "\\" ["\\/nt]
 '''
 
 
-def judge_messages(original: str, back: str, language: str) -> list[dict[str, str]]:
+def judge_messages(original: str, back: str, language: str, translation: str = "") -> list[dict[str, str]]:
     name = language_display_name(language)
     return [{"role": "system", "content": JUDGE_SYSTEM.format(language=name)},
-            {"role": "user", "content": JUDGE_USER.format(original=original, back=back)}]
+            {"role": "user", "content": JUDGE_USER.format(original=original, translation=translation or "(not shown)",
+                                                          back=back)}]
 
 
 def parse_verdict(raw: str) -> dict:
@@ -46,11 +52,11 @@ def parse_verdict(raw: str) -> dict:
     return {"verdict": verdict, "issues": issues}
 
 
-def judge(engine, original: str, back: str, language: str) -> dict:
+def judge(engine, original: str, back: str, language: str, translation: str = "") -> dict:
     """Ask the loaded model whether the back-translation keeps the original meaning."""
     from llama_cpp import LlamaGrammar
     grammar = LlamaGrammar.from_string(JUDGE_GRAMMAR, verbose=False)
-    messages = judge_messages(original, back, language)
+    messages = judge_messages(original, back, language, translation)
     with engine._lock:
         response = engine._runtime.create_chat_completion(
             messages=messages, grammar=grammar, max_tokens=512, temperature=0.0, top_p=1.0,
@@ -69,12 +75,12 @@ def summary(result: dict) -> str:
     return f"{label}: {issues}"
 
 
-def check_meaning(translate_back, engine, source_text: str, source_language: str) -> dict:
+def check_meaning(translate_back, engine, source_text: str, source_language: str, translation: str = "") -> dict:
     """Run back-translation and comparison; failures become an 'unavailable' result."""
     started = perf_counter()
     try:
         back = translate_back()
-        result = judge(engine, source_text, back, source_language)
+        result = judge(engine, source_text, back, source_language, translation)
         result["back_translation"] = back
     except Exception as exc:  # Advisory: never block a translation.
         result = {"verdict": "unavailable", "issues": [], "back_translation": None,

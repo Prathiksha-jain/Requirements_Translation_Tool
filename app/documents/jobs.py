@@ -19,7 +19,7 @@ from app.documents.unitization import document_units
 from app.documents.store import PdfJobStore
 from app.web.prototype import PrototypeTranslator
 from app.translation.framing import literal_range, split_frame
-from app.translation.language_quality import review_warnings
+from app.translation.language_quality import language_problem, protected_prose, review_warnings
 
 logger = logging.getLogger(__name__)
 ACTIVE = ('queued', 'translating')
@@ -177,7 +177,7 @@ class PdfJobManager:
         if not isinstance(text, str) or not text.strip():
             raise EngineOutputError('OUTPUT_CONTRACT', '')
         return {'text': prefix + text, 'origin': 'model', 'meaning': result.get('meaning_check'),
-                'missing_terms': result.get('missing_terms') or []}
+                'missing_terms': result.get('missing_terms') or [], 'fallback_from': result.get('fallback_from')}
 
     def _run(self, job_id: str, selected_ids: tuple[str, ...] | None = None) -> None:
         # This cache lives only for this job/worker invocation. The model,
@@ -243,6 +243,9 @@ class PdfJobManager:
                         item.back_translation = meaning.get('back_translation')
                         if meaning.get('verdict') in ('minor', 'different'):
                             item.quality_warnings.append(meaning['summary'])
+                        if extra.get('fallback_from'):
+                            item.quality_warnings.append('The selected model could not produce a valid translation; '
+                                                         'this one comes from the other local model.')
                         for term in extra.get('missing_terms', []):
                             item.quality_warnings.append(
                                 f'Glossary term not used: "{term["source"]}" should be "{term["target"]}".')
@@ -449,6 +452,11 @@ class PdfJobManager:
             return
         for item in units:
             if item.kind != 'prose' or not item.current_translation.strip():
+                continue
+            # Never remember a copied or wrong-language "translation" (for
+            # example source text approved unchanged after a model failure).
+            if language_problem(protected_prose(item.original_text), protected_prose(item.current_translation),
+                                job.source_language, str(job.target_language)):
                 continue
             try:
                 memory.add(job.source_language, str(job.target_language), item.original_text,

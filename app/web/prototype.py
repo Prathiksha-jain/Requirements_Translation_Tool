@@ -19,6 +19,22 @@ from app.translation.structured.engine import StructuredQwenEngine, StructuredDe
 from app.translation.structured.ordered_prompt import PROMPT_ID
 from app.translation.structured.trace import capture_trace
 from app.validation.meaning import check_meaning
+from app.domain.exceptions import EngineOutputError
+from app.protection.exceptions import PlaceholderIntegrityError
+from app.translation.language_quality import protected_prose, strength_problem
+from app.translation.structured.slots import StructuredOutputError
+
+# Output-validation failures that another model may get right.
+FALLBACK_ERRORS = (EngineOutputError, StructuredOutputError, PlaceholderIntegrityError)
+STRENGTH_FEEDBACK = {
+    "RECOMMENDATION_CHANGED": ("The source states a recommendation, not a mandatory requirement. Translate it with the "
+        "recommendation form (English 'should', German 'sollte', French 'devrait', Spanish 'debería', Italian "
+        "'dovrebbe', Portuguese 'deveria', Japanese 〜することが望ましい, Chinese 宜/建议, Korean 〜하는 것이 바람직하다), "
+        "never with 'shall' or 'must'."),
+    "PERMISSION_CHANGED": ("The source states a permission. Translate it with the permission form (English 'may', "
+        "German 'darf'/'kann', French 'peut', Spanish 'puede', Italian 'può', Portuguese 'pode', Japanese 〜してもよい, "
+        "Chinese 可以, Korean 〜할 수 있다), never as an obligation."),
+}
 
 
 class PrototypeTranslator:
@@ -102,11 +118,22 @@ class PrototypeTranslator:
                     "status": "Approved translation reused from translation memory"}
         with self._load_lock:
             was_loaded = self._engine is not None and self._engine_key in (None, key)
-            model = self._get_engine(key)
             started = perf_counter()
-            canonical = []
-            with capture_trace() as traces, use_guidance(guidance):
-                result = TranslationService(model).translate(unit, terms, observe_engine_output=canonical.append)
+            used_key, fallback_from = key, None
+            try:
+                model = self._get_engine(key)
+                result, canonical, traces = self._attempt(model, unit, terms, guidance)
+            except FALLBACK_ERRORS:
+                # The selected model's output failed validation twice. Try the
+                # other installed model once before giving up, and say so.
+                other = next((k for k, p in PROFILES.items() if k != key and p.available(self.settings)), None)
+                if other is None:
+                    raise
+                model = self._get_engine(other)
+                result, canonical, traces = self._attempt(model, unit, terms, guidance)
+                used_key, fallback_from, was_loaded = other, key, False
+            result, canonical, traces, strength_fixed = self._fix_strength(model, unit, terms, guidance,
+                                                                            result, canonical, traces)
             translation_seconds = perf_counter() - started
             meaning = None
             if meaning_check:
@@ -116,20 +143,19 @@ class PrototypeTranslator:
                     # meaning check found, and keep it only if it checks better.
                     retry_guidance = Guidance(terms=guidance.terms, memory=guidance.memory,
                                               feedback=tuple(meaning["issues"]))
-                    retry_canonical: list[str] = []
                     try:
-                        with capture_trace() as retry_traces, use_guidance(retry_guidance):
-                            retried = TranslationService(model).translate(
-                                unit, terms, observe_engine_output=retry_canonical.append)
+                        retried, retry_canonical, retry_traces = self._attempt(model, unit, terms, retry_guidance)
                         retried_meaning = self._meaning(model, unit, retried.translated_text, terms)
                     except Exception:
                         retried_meaning = None
                     rank = {"same": 0, "minor": 1, "different": 2, "unavailable": 3}
-                    if retried_meaning is not None and rank[retried_meaning["verdict"]] < rank["different"]:
+                    if (retried_meaning is not None and rank[retried_meaning["verdict"]] < rank["different"]
+                            and not self._strength(unit, retried.translated_text)):
                         result, meaning, canonical = retried, retried_meaning, retry_canonical
                         traces = retry_traces
                         meaning["corrected"] = True
                     translation_seconds = perf_counter() - started
+        key = used_key
         missing = self.glossary.missing_terms(list(guidance.terms), result.translated_text, str(unit.target_language))
         from app.translation.english import PROMPT_ID as ENGLISH_PROMPT_ID
         return {**result.model_dump(mode="json"), "engine": key,
@@ -148,7 +174,37 @@ class PrototypeTranslator:
                 "glossary_terms": self._terms(guidance),
                 "missing_terms": [{"source": t.source, "target": t.target} for t in missing],
                 "meaning_check": meaning,
+                "fallback_from": fallback_from,
+                "strength_corrected": strength_fixed,
+                "strength_problem": self._strength(unit, result.translated_text),
                 "status": "Generated — Engineering Review Required"}
+
+    @staticmethod
+    def _attempt(model, unit: TranslationUnit, terms: tuple[str, ...], guidance: Guidance):
+        canonical: list[str] = []
+        with capture_trace() as traces, use_guidance(guidance):
+            result = TranslationService(model).translate(unit, terms, observe_engine_output=canonical.append)
+        return result, canonical, traces
+
+    @staticmethod
+    def _strength(unit: TranslationUnit, translation: str) -> str | None:
+        return strength_problem(protected_prose(unit.source_text), protected_prose(translation),
+                                str(unit.source_language), str(unit.target_language))
+
+    def _fix_strength(self, model, unit, terms, guidance, result, canonical, traces):
+        """Retry once when a recommendation/permission changed strength (should -> shall)."""
+        problem = self._strength(unit, result.translated_text)
+        if not problem:
+            return result, canonical, traces, False
+        retry_guidance = Guidance(terms=guidance.terms, memory=guidance.memory,
+                                  feedback=guidance.feedback + (STRENGTH_FEEDBACK[problem],))
+        try:
+            retried = self._attempt(model, unit, terms, retry_guidance)
+        except Exception:
+            return result, canonical, traces, False
+        if self._strength(unit, retried[0].translated_text):
+            return result, canonical, traces, False
+        return (*retried, True)
 
     @staticmethod
     def _meaning(model, unit: TranslationUnit, translation: str, terms: tuple[str, ...]) -> dict:
@@ -156,7 +212,7 @@ class PrototypeTranslator:
             source_language=unit.target_language, target_language=unit.source_language,
             source_reference=unit.source_reference)
         return check_meaning(lambda: TranslationService(model).translate(back_unit, terms).translated_text,
-                             model, unit.source_text, str(unit.source_language))
+                             model, unit.source_text, str(unit.source_language), translation)
 
     @staticmethod
     def _terms(guidance: Guidance) -> list[dict]:

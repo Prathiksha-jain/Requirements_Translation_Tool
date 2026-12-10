@@ -189,7 +189,7 @@ def test_manual_api_uses_same_quality_flow(api_client, engine, boundary, monkeyp
     assert response.status_code == 200
     assert response.json()['translated_text'] == GOOD
     assert response.json()['canonical_integrity_passed']
-    assert response.json()['prompt_version'] == 'qwen_english_literals_v10'
+    assert response.json()['prompt_version'] == 'qwen_english_literals_v11'
     assert len(boundary.instances[-1].calls) == len(outputs)
 
 
@@ -246,4 +246,4 @@ def test_english_prompt_requests_fidelity_without_forcing_modality(engine, bound
     for concept in ('actor', 'action', 'object', 'condition', 'timing', 'scope', 'shall', 'may', 'descriptive',
                     'code expressions verbatim', 'operators', 'pending', 'and/or'):
         assert concept in prompt
-    assert PROMPT_ID == 'qwen_english_literals_v10'
+    assert PROMPT_ID == 'qwen_english_literals_v11'

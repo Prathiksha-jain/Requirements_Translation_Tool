@@ -332,6 +332,52 @@ def modality_problem(source: str, target: str, source_language: str,
     return None
 
 
+# Recommendation ("should") is a different requirement strength from both
+# obligation ("shall") and permission ("may"). Hindi is left out because
+# चाहिए is used for both "should" and "must".
+RECOMMENDATION = {
+    "en": r"\b(?:should|is recommended|are recommended|it is recommended|preferably|is desirable)\b",
+    "ja": r"望ましい|望ましく|推奨|好ましい|べきである|べきだ",
+    "zh-Hans": r"宜|建议|推荐|最好",
+    "zh-Hant": r"宜|建議|推薦|最好",
+    "ko": r"바람직하다|바람직합니다|바람직함|권장|것이\s*좋다",
+    "de": r"\b(?:sollte|sollten|empfohlen|empfiehlt|wünschenswert)\b",
+    "fr": r"\b(?:devrait|devraient|recommandé|recommandée|recommande|il est conseillé|souhaitable)\b",
+    "es": r"\b(?:debería|deberían|se recomienda|recomendable|conviene)\b",
+    "it": r"\b(?:dovrebbe|dovrebbero|si raccomanda|raccomandato|consigliato|consigliabile)\b",
+    "pt": r"\b(?:deveria|deveriam|recomenda-se|recomendável|é recomendado|recomendado)\b",
+}
+PERMISSION = {
+    "en": r"\b(?:may|is permitted to|are permitted to|is allowed to|are allowed to)\b",
+    "ja": r"てもよい|でもよい|てもよく|差し支えない|ことができる|可能である",
+    "zh-Hans": r"可以|可|允许",
+    "zh-Hant": r"可以|可|允許",
+    "ko": r"해도\s*된다|할\s*수\s*있다|허용",
+    "de": r"\b(?:darf|dürfen|kann|können|zulässig)\b",
+    "fr": r"\b(?:peut|peuvent|pourra|pourront|est autorisé|autorisé)\b",
+    "es": r"\b(?:puede|pueden|podrá|podrán|se permite|está permitido)\b",
+    "it": r"\b(?:può|possono|potrà|potranno|è consentito|è permesso)\b",
+    "pt": r"\b(?:pode|podem|poderá|poderão|é permitido)\b",
+}
+_RECOMMENDATION = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in RECOMMENDATION.items()}
+_PERMISSION = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in PERMISSION.items()}
+
+
+def strength_problem(source: str, target: str, source_language: str,
+                     target_language: str) -> str | None:
+    """A recommendation or permission must not become a different strength.
+
+    "should" translated as "shall" (or 望ましい as しなければならない) turns
+    an optional recommendation into a mandatory requirement. Only flagged when
+    the source has the wording and the translation has none of it.
+    """
+    for table, code in ((_RECOMMENDATION, "RECOMMENDATION_CHANGED"), (_PERMISSION, "PERMISSION_CHANGED")):
+        source_pattern, target_pattern = table.get(source_language), table.get(target_language)
+        if source_pattern and target_pattern and source_pattern.search(source) and not target_pattern.search(target):
+            return code
+    return None
+
+
 # Inclusive (>=, <=) versus strict (>, <) comparison wording. 以上/以下 and
 # 이상/이하 include the boundary; translating "more than 2 s" as "2 s以上"
 # silently changes the requirement.
@@ -379,6 +425,8 @@ WARNING_TEXT = {
     "UNIT_DUPLICATED": "A unit word is repeated after a value that already includes its unit (for example '200 ms 秒').",
     "COMPARISON_DUPLICATED": "A comparison word is repeated beside a value that already includes its operator (for example '≥ 50 km/h 以上').",
     "MODALITY_WEAKENED": "The source states an obligation (shall/must) more often than the translation does; a mandatory statement may have been weakened.",
+    "RECOMMENDATION_CHANGED": "The source is a recommendation (should / 望ましい), but the translation does not say so; it may have become a mandatory requirement.",
+    "PERMISSION_CHANGED": "The source is a permission (may / てもよい), but the translation does not say so.",
     "COMPARISON_BOUNDARY": "Comparison boundary changed: 'more than / less than' (strict) and 'at least / at most' (inclusive, 以上/以下/이상/이하) are not interchangeable.",
 }
 
@@ -415,7 +463,7 @@ def review_warnings(source: str, target: str, source_language: str,
             codes.append(redundancy)
     except ProtectionError:
         pass
-    for check in (modality_problem, boundary_problem):
+    for check in (modality_problem, strength_problem, boundary_problem):
         found = check(protected_prose(source), protected_prose(target), source_language, target_language)
         if found:
             codes.append(found)

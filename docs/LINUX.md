@@ -40,8 +40,8 @@ structure, so every value-protection check still applies.
   direction, timing and AND/OR logic. If it finds a real difference, the
   translation is redone once with those problems as feedback and kept only if
   it then passes. The result and the back-translation are shown to the
-  reviewer. It is advisory and roughly doubles the time. On for text, optional
-  for PDFs.
+  reviewer. It is advisory and roughly doubles the time. On by default for
+  text and PDFs.
 - **Automotive glossary.** `app/terminology/automotive_glossary.json` is a
   seed glossary of 45 terms in all 11 languages (for example fallback mode →
   Rückfallmodus / フォールバックモード, brake pedal switch → Bremspedalschalter).
@@ -54,6 +54,15 @@ structure, so every value-protection check still applies.
   `data/translation_memory/memory.sqlite3`. An identical requirement reuses the
   approved translation without a model call; similar ones (75 %+) are shown and
   given to the model as a reference.
+
+- **Requirement strength.** A recommendation (should / 望ましい) or permission
+  (may / てもよい) that comes out as a different strength (for example
+  "shall") is retranslated once with that feedback and flagged if still wrong.
+- **Model fallback.** If the selected model cannot produce a translation that
+  passes the value-protection checks, the other installed model is tried once
+  and the reviewer is told.
+- Translations that are copies of the source or in the wrong language are
+  never saved to the translation memory, even if approved.
 
 ## Setup from scratch
 

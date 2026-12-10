@@ -214,7 +214,7 @@ class FakeEngine:
 
 def test_check_meaning(monkeypatch):
     import app.validation.meaning as meaning
-    monkeypatch.setattr(meaning, "judge", lambda engine, original, back, language: parse_verdict(engine._runtime.content))
+    monkeypatch.setattr(meaning, "judge", lambda engine, original, back, language, translation="": parse_verdict(engine._runtime.content))
     engine = FakeEngine('{"verdict":"different","issues":["The limit changed from more than to at least."]}')
     result = check_meaning(lambda: "back text", engine, "original", "en")
     assert result["verdict"] == "different" and result["back_translation"] == "back text"
@@ -271,3 +271,50 @@ def test_prohibitions_count_as_obligations():
     assert modality_problem(source, "驻车制动不得释放。", "en", "zh-Hans") is None
     assert modality_problem(source, "주차 브레이크를 해제해서는 안 된다.", "en", "ko") is None
     assert modality_problem(source, "Die Feststellbremse wird gelöst.", "en", "de") == "MODALITY_WEAKENED"
+
+
+def test_recommendation_and_permission_strength():
+    from app.translation.language_quality import strength_problem, review_warnings
+    source = "CTRL_PSI は、DIAG_OMEGA の履歴を 7 h 保持することが望ましい。"
+    assert strength_problem(source, "CTRL_PSI shall retain the history.", "ja", "en") == "RECOMMENDATION_CHANGED"
+    assert strength_problem(source, "CTRL_PSI should retain the history.", "ja", "en") is None
+    assert strength_problem("The ECU may log data.", "Das Steuergerät muss Daten speichern.", "en", "de") == "PERMISSION_CHANGED"
+    assert strength_problem("The ECU may log data.", "Das Steuergerät darf Daten speichern.", "en", "de") is None
+    assert any("recommendation" in w for w in review_warnings(source, "CTRL_PSI shall retain the history of DIAG_OMEGA for 7 h.", "ja", "en"))
+
+
+class StubResult:
+    def __init__(self, text):
+        self.translated_text = text
+
+    def model_dump(self, mode="json"):
+        return {"translated_text": self.translated_text}
+
+
+def test_strength_retry_and_fallback(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app.domain.exceptions import EngineOutputError
+    settings = Settings(_env_file=None, qwen14_model_dir=tmp_path, translation_memory_path=tmp_path / "m.db",
+                        glossary_path=tmp_path / "g.json")
+    for name in ("model.gguf", "model_manifest.json"):
+        (tmp_path / name).write_text("x")
+    translator = PrototypeTranslator(settings)
+    big = SimpleNamespace(name="big", metadata=SimpleNamespace(model_load_duration_ms=0))
+    small = SimpleNamespace(name="small", metadata=SimpleNamespace(model_load_duration_ms=0))
+    monkeypatch.setattr(translator, "_get_engine", lambda key: big if key == "qwen14b" else small)
+    feedback_seen = []
+
+    def attempt(model, unit, terms, guidance):
+        feedback_seen.append((model.name, guidance.feedback))
+        if model.name == "big":
+            raise EngineOutputError("OUTPUT_CONTRACT", "")
+        text = "CTRL_PSI should keep it." if guidance.feedback else "CTRL_PSI shall keep it."
+        return StubResult(text), [text], []
+    monkeypatch.setattr(translator, "_attempt", attempt)
+    unit = TranslationUnit(unit_id="u", source_text="CTRL_PSI は履歴を保持することが望ましい。", source_language="ja",
+                           target_language="en", source_reference={"source_type": "text"})
+    result = translator.translate(unit, ())
+    assert result["fallback_from"] == "qwen14b" and result["engine"] == "qwen"
+    assert result["translated_text"] == "CTRL_PSI should keep it." and result["strength_corrected"]
+    assert result["strength_problem"] is None
+    assert [name for name, _ in feedback_seen] == ["big", "small", "small"]

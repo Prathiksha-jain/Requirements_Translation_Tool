@@ -105,6 +105,9 @@ el('translation-form').onsubmit = async event => {
     el('protected-source').textContent = data.protected_source; el('canonical').textContent = data.canonical_translation;
     el('copy').textContent = 'Copy Translation'; el('remember').disabled = data.origin === 'translation_memory'; el('result').hidden = false;
     showQuality(data);
+    if (data.fallback_from) el('timing').textContent += ' · The selected model could not produce a valid translation, so the other local model was used.';
+    if (data.strength_corrected) el('timing').textContent += ' · Corrected once to keep the original requirement strength (should / may).';
+    if (data.strength_problem) { el('error').textContent = 'Check the requirement strength: the source is a recommendation or permission (should / may), but the translation may state it differently.'; el('error').hidden = false; }
     el('activity').textContent = 'Translation generated. Review the result below.';
   } catch (error) { el('error').textContent = error.message === 'Failed to fetch' ? 'Cannot reach the local application. Check that the server is running.' : error.message; el('error').hidden = false; el('activity').textContent = 'Translation was not accepted.'; }
   finally { busy = false; ['translate','clear','swap','engine'].forEach(id => el(id).disabled = false); el('translate').disabled = !selectedEngine()?.available; }
