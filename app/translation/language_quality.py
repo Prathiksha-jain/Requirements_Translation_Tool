@@ -292,12 +292,12 @@ def redundancy_problem(source_canonical: str, target_canonical: str,
 # ------------------------------------------------------------- modality
 
 OBLIGATION = {
-    "en": r"\b(?:shall|must|is required to|are required to|has to|have to)\b",
+    "en": r"\b(?:shall|must|is required to|are required to|has to|have to|mandatory|prohibited)\b",
     "ja": r"てはならない|ではならない|てはいけない|しなければならない|なければならない|しなければならず|ねばならない|ものとする|こととする|必要がある|すること(?:。|$)|必須",
     "zh-Hans": r"不得|禁止|必须|应当|应该|应|须|需要|务必",
     "zh-Hant": r"不得|禁止|必須|應當|應該|應|須|需要|務必",
-    "ko": r"해서는\s*안\s*된다|하여서는\s*안\s*된다|해서는\s*안\s*됩니다|해야\s*한다|하여야\s*한다|해야\s*합니다|하여야\s*합니다|해야\s*함|하여야\s*함|필수",
-    "hi": r"चाहिए|अनिवार्य|आवश्यक|होगा|होगी|होंगे|करेगा|करेगी|करेंगे|ना होगा|अवश्य",
+    "ko": r"해서는\s*안\s*된다|하여서는\s*안\s*된다|해서는\s*안\s*됩니다|[가-힣]야\s*(?:한다|합니다|하며|하고|함|하는)|필수",
+    "hi": r"चाहिए|अनिवार्य|आवश्यक(?!ता)|होगा|होगी|होंगे|करेगा|करेगी|करेंगे|ना होगा|अवश्य",
     "es": r"\b(?:deberá|deberán|debe|deben|tiene que|tienen que|ha de|han de|es obligatorio|está obligado)\b",
     "de": r"\b(?:darf\s+nicht|dürfen\s+nicht|darf\s+kein\w*|dürfen\s+kein\w*|muss|müssen|soll|sollen|hat\b.{0,40}\bzu|haben\b.{0,40}\bzu|ist\b.{0,40}\bzu|sind\b.{0,40}\bzu|erforderlich|verpflichtet)\b",
     "fr": r"\b(?:doit|doivent|devra|devront|est tenu|sont tenus|il faut|obligatoire)\b",
@@ -327,14 +327,19 @@ def modality_problem(source: str, target: str, source_language: str,
     """
     if source_language not in _OBLIGATION or target_language not in _OBLIGATION:
         return None
-    if obligation_count(target, target_language) < obligation_count(source, source_language):
+    target_count, source_count = obligation_count(target, target_language), obligation_count(source, source_language)
+    # English shares one modal across coordinated verbs ("shall enter X and
+    # set Y"), so for English only a fully missing obligation is reliable.
+    if target_language == "en" and source_count and target_count:
+        return None
+    if target_count < source_count:
         return "MODALITY_WEAKENED"
     return None
 
 
 # Recommendation ("should") is a different requirement strength from both
-# obligation ("shall") and permission ("may"). Hindi is left out because
-# चाहिए is used for both "should" and "must".
+# obligation ("shall") and permission ("may"). For Hindi only unambiguous
+# words count, because चाहिए is used for both "should" and "must".
 RECOMMENDATION = {
     "en": r"\b(?:should|is recommended|are recommended|it is recommended|preferably|is desirable)\b",
     "ja": r"望ましい|望ましく|推奨|好ましい|べきである|べきだ",
@@ -346,6 +351,8 @@ RECOMMENDATION = {
     "es": r"\b(?:debería|deberían|se recomienda|recomendable|conviene)\b",
     "it": r"\b(?:dovrebbe|dovrebbero|si raccomanda|raccomandato|consigliato|consigliabile)\b",
     "pt": r"\b(?:deveria|deveriam|recomenda-se|recomendável|é recomendado|recomendado)\b",
+    # Only unambiguous words: चाहिए is used for both "should" and "must".
+    "hi": r"वांछनीय|अनुशंसित|अनुशंसा|सिफारिश",
 }
 PERMISSION = {
     "en": r"\b(?:may|is permitted to|are permitted to|is allowed to|are allowed to)\b",
@@ -361,6 +368,26 @@ PERMISSION = {
 }
 _RECOMMENDATION = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in RECOMMENDATION.items()}
 _PERMISSION = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in PERMISSION.items()}
+# Negated permission words are prohibitions ("darf nicht" = shall not), so they
+# are removed before looking for a real permission.
+PROHIBITION = {
+    "en": r"\bmay\s+not\b|\bis not (?:permitted|allowed)\b",
+    "ja": r"てはならない|ではならない|てはいけない|することができない",
+    "zh-Hans": r"不可以|不可|不允许|不得",
+    "zh-Hant": r"不可以|不可|不允許|不得",
+    "ko": r"해서는\s*안\s*된다|할\s*수\s*없다",
+    "de": r"\b(?:darf|dürfen|kann|können)\b(?:\s+\w+){0,6}?\s+(?:nicht|kein\w*)\b|\bnicht\s+zulässig\b",
+    "fr": r"\bne\s+(?:peut|peuvent|pourra|pourront)\b|\bn'est pas autorisé\b",
+    "es": r"\bno\s+(?:puede|pueden|podrá|podrán|se permite|está permitido)\b",
+    "it": r"\bnon\s+(?:può|possono|potrà|potranno|è consentito|è permesso)\b",
+    "pt": r"\bnão\s+(?:pode|podem|poderá|poderão|é permitido)\b",
+}
+_PROHIBITION = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in PROHIBITION.items()}
+
+
+def _without_prohibitions(text: str, language: str) -> str:
+    pattern = _PROHIBITION.get(language)
+    return pattern.sub(" ", text) if pattern else text
 
 
 def strength_problem(source: str, target: str, source_language: str,
@@ -373,6 +400,9 @@ def strength_problem(source: str, target: str, source_language: str,
     """
     for table, code in ((_RECOMMENDATION, "RECOMMENDATION_CHANGED"), (_PERMISSION, "PERMISSION_CHANGED")):
         source_pattern, target_pattern = table.get(source_language), table.get(target_language)
+        if table is _PERMISSION:
+            source = _without_prohibitions(source, source_language)
+            target = _without_prohibitions(target, target_language)
         if source_pattern and target_pattern and source_pattern.search(source) and not target_pattern.search(target):
             return code
     return None
@@ -382,18 +412,30 @@ def strength_problem(source: str, target: str, source_language: str,
 # 이상/이하 include the boundary; translating "more than 2 s" as "2 s以上"
 # silently changes the requirement.
 STRICT = {
-    "en": r"\b(?:greater than|more than|higher than|exceeds?|exceeding|above|less than|fewer than|lower than|below)\b",
+    "en": r"\b(?:greater than|more than|higher than|longer than|shorter than|exceeds?|exceeding|above|less than|fewer than|lower than|below)\b",
     "ja": r"超え|超過|超|より大きい|より小さい|より長い|より短い|を上回|を下回|未満",
     "zh-Hans": r"(?<!不)(?:大于|小于|超过|低于|高于|长于|短于)",
     "zh-Hant": r"(?<!不)(?:大於|小於|超過|低於|高於|長於|短於)",
     "ko": r"초과|미만|보다 크|보다 작|보다 길|보다 짧",
+    "hi": r"से अधिक(?! नहीं)|से ज़्यादा|से ज्यादा|(?<!कम )से कम(?! नहीं)|से ऊपर|से नीचे|के ऊपर|के नीचे|से लंबे|से लंबा",
+    "de": r"\b(?:länger als|mehr als|größer als|höher als|kürzer als|weniger als|kleiner als|niedriger als|überschreit\w*|unterschreit\w*|oberhalb|unterhalb)\b",
+    "fr": r"\b(?:plus de|plus que|supérieur[e]?s? à|inférieur[e]?s? à|moins de|dépasse\w*|en dessous de|au-dessus de|au-delà de)",
+    "es": r"\b(?:más de|mayor(?:es)? que|menor(?:es)? que|inferior(?:es)? a|superior(?:es)? a|menos de|supera\w*|por debajo de|por encima de)",
+    "it": r"\b(?:più di|maggiore di|minore di|inferiore a|superiore a|meno di|supera\w*|al di sotto d\w*|al di sopra d\w*|oltre)",
+    "pt": r"\b(?:mais de|maior(?:es)? que|menor(?:es)? que|inferior(?:es)? a|superior(?:es)? a|menos de|excede\w*|ultrapass\w*|abaixo de|acima de)",
 }
 INCLUSIVE = {
-    "en": r"\b(?:at least|at most|or more|or greater|or higher|or less|or lower|or fewer|not less than|not more than|no less than|no more than|minimum of|maximum of)\b",
-    "ja": r"以上|以下",
+    "en": r"\b(?:at least|at most|minimum|maximum|inclusive|both included|within|no later than|or more|or greater|or higher|or less|or lower|or fewer|not less than|not more than|no less than|no more than|minimum of|maximum of)\b",
+    "ja": r"以上|以下|少なくとも|最低|最大|から.{0,20}まで|以内|～|〜",
     "zh-Hans": r"以上|以下|不低于|不高于|不少于|不多于|至少|至多|不小于|不大于",
     "zh-Hant": r"以上|以下|不低於|不高於|不少於|不多於|至少|至多|不小於|不大於",
-    "ko": r"이상|이하",
+    "ko": r"이상|이하|최소|최대|이내",
+    "hi": r"कम से कम|अधिकतम|न्यूनतम|से कम नहीं|से अधिक नहीं|सहित",
+    "de": r"\b(?:mindestens|höchstens|einschließlich|oder mehr|oder weniger)\b",
+    "fr": r"\b(?:au moins|au plus|au minimum|au maximum|inclus|incluse)\b",
+    "es": r"\b(?:al menos|como mínimo|como máximo|ambos incluidos|inclusive|o más|o menos)\b",
+    "it": r"\b(?:almeno|al massimo|al minimo|inclusi|incluso|o più|o meno)\b",
+    "pt": r"\b(?:pelo menos|no mínimo|no máximo|inclusive|ou mais|ou menos)\b",
 }
 _STRICT = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in STRICT.items()}
 _INCLUSIVE = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in INCLUSIVE.items()}
@@ -407,14 +449,41 @@ def _boundary_kind(text: str, language: str) -> str | None:
     return "strict" if strict else "inclusive"
 
 
+# Range and time-limit words count as a boundary in a translation, but a source
+# that has only these may be rendered without any comparison word
+# ("within 50 ms" -> "50 msで", "0～100" -> "0 to 100").
+_NOTHING = re.compile(r"(?!)")
+_WEAK_BOUND = {"en": re.compile(r"\b(?:within|no later than|inclusive|both included)\b", re.IGNORECASE),
+               "ja": re.compile(r"以内|～|〜|から.{0,20}まで")}
+
+
+# A range marked as including its limits must stay marked in the translation.
+_INCLUSIVE_RANGE = {
+    "en": r"\b(?:inclusive|both included|including the limits)\b", "de": r"einschließlich|inklusive",
+    "fr": r"\binclus(?:e|es)?\b", "es": r"incluidos|inclusive|incluido", "it": r"\binclus[io]\b|compresi",
+    "pt": r"inclusive|incluídos", "zh-Hans": r"含|包括", "zh-Hant": r"含|包括",
+    "ja": r"以上.{0,30}以下|含む|含め|から.{0,20}まで", "ko": r"이상.{0,30}이하|포함", "hi": r"सहित|समेत|शामिल",
+}
+_INCLUSIVE_RANGE_RE = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in _INCLUSIVE_RANGE.items()}
+
+
 def boundary_problem(source: str, target: str, source_language: str,
                      target_language: str) -> str | None:
+    source_range, target_range = _INCLUSIVE_RANGE_RE.get(source_language), _INCLUSIVE_RANGE_RE.get(target_language)
+    if source_range and target_range and source_range.search(source) and not target_range.search(target) \
+            and not (_INCLUSIVE.get(target_language) and re.search(r"at least|at most|mindestens|höchstens|au moins|au plus",
+                                                                    target, re.IGNORECASE)):
+        return "INCLUSIVE_LOST"
     if source_language not in _STRICT or target_language not in _STRICT:
         return None
     before = _boundary_kind(source, source_language)
     after = _boundary_kind(target, target_language)
     if before and after and before != after:
         return "COMPARISON_BOUNDARY"
+    core = _boundary_kind(_WEAK_BOUND.get(source_language, _NOTHING).sub(" ", source), source_language)
+    if core and not _STRICT[target_language].search(target) and not _INCLUSIVE[target_language].search(target):
+        # "länger als 200 ms" translated as "for 200 ms": the comparison is gone.
+        return "COMPARISON_MISSING"
     return None
 
 
@@ -427,6 +496,10 @@ WARNING_TEXT = {
     "MODALITY_WEAKENED": "The source states an obligation (shall/must) more often than the translation does; a mandatory statement may have been weakened.",
     "RECOMMENDATION_CHANGED": "The source is a recommendation (should / 望ましい), but the translation does not say so; it may have become a mandatory requirement.",
     "PERMISSION_CHANGED": "The source is a permission (may / てもよい), but the translation does not say so.",
+    "INCLUSIVE_LOST": "The source says the range includes its limits (inclusive), but the translation does not.",
+    "COMPARISON_MISSING": "The source compares a value (more than / at least ...), but the translation has no comparison word.",
+    "BROKEN_GRAMMAR": "The sentence has a broken construction (for example 無効にするしなければならない, or German '90° größer ist' without 'als').",
+    "WHILE_BECAME_UNTIL": "The source says 'while / as long as', but the translation says 'until', which can invert the requirement.",
     "COMPARISON_BOUNDARY": "Comparison boundary changed: 'more than / less than' (strict) and 'at least / at most' (inclusive, 以上/以下/이상/이하) are not interchangeable.",
 }
 
@@ -463,8 +536,86 @@ def review_warnings(source: str, target: str, source_language: str,
             codes.append(redundancy)
     except ProtectionError:
         pass
-    for check in (modality_problem, strength_problem, boundary_problem):
+    for check in (modality_problem, strength_problem, boundary_problem, timing_problem, grammar_problem):
         found = check(protected_prose(source), protected_prose(target), source_language, target_language)
         if found:
             codes.append(found)
     return [WARNING_TEXT[code] for code in codes]
+
+
+# Proactive hints: CJK/Korean boundary words attached to a value are a common
+# source of strict/inclusive mix-ups, so each one is spelled out up front.
+_HINT_VALUE = r"([0-9][0-9.,]*\s*[^\s0-9、。，,()（）]{0,6}?)"
+_BOUNDARY_HINTS = {
+    "ja": ((_HINT_VALUE + r"以上", "'{0}以上' means '{0} or more' / 'at least {0}' (inclusive), never 'more than {0}'"),
+           (_HINT_VALUE + r"以下", "'{0}以下' means '{0} or less' / 'at most {0}' (inclusive), never 'less than {0}'"),
+           (_HINT_VALUE + r"未満", "'{0}未満' means 'less than {0}' (strict)"),
+           (_HINT_VALUE + r"を?超", "'{0}を超' means 'more than / exceeds {0}' (strict)")),
+    "ko": ((_HINT_VALUE + r"\s*이상", "'{0} 이상' means 'at least {0}' (inclusive), never 'more than {0}'"),
+           (_HINT_VALUE + r"\s*이하", "'{0} 이하' means 'at most {0}' (inclusive), never 'less than {0}'"),
+           (_HINT_VALUE + r"\s*미만", "'{0} 미만' means 'less than {0}' (strict)"),
+           (_HINT_VALUE + r"\s*초과", "'{0} 초과' means 'more than {0}' (strict)")),
+    "zh-Hans": ((r"(?:至少|不少于|不低于)\s*为?\s*" + _HINT_VALUE, "'at least {0}' (inclusive)"),
+                (r"(?:超过|大于|高于)\s*" + _HINT_VALUE, "'more than {0}' (strict)")),
+    "zh-Hant": ((r"(?:至少|不少於|不低於)\s*為?\s*" + _HINT_VALUE, "'at least {0}' (inclusive)"),
+                (r"(?:超過|大於|高於)\s*" + _HINT_VALUE, "'more than {0}' (strict)")),
+}
+
+
+def boundary_hints(source: str, source_language: str) -> tuple[str, ...]:
+    hints = []
+    for pattern, text in _BOUNDARY_HINTS.get(source_language, ()):
+        for match in re.finditer(pattern, source):
+            hint = "Comparison boundary: " + text.format(match.group(1).strip())
+            if hint not in hints:
+                hints.append(hint)
+    return tuple(hints[:4])
+
+
+# "solange / tant que / finché / mientras / enquanto / 間は" mean "while, as long
+# as"; "until" inverts a prohibition ("shall not be released until ..." is the
+# opposite of "shall not be released while ...").
+WHILE = {
+    "de": r"\bsolange\b", "fr": r"\btant que\b", "it": r"\bfinché\b(?!\s+non\b)",
+    "es": r"\bmientras\b", "pt": r"\benquanto\b", "ja": r"間は|間、", "ko": r"동안에?는",
+    "zh-Hans": r"期间|时，", "zh-Hant": r"期間|時，", "hi": r"जब तक",
+}
+_WHILE = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in WHILE.items()}
+_UNTIL = re.compile(r"\buntil\b|\btill\b", re.IGNORECASE)
+_UNTIL_SOURCE = {"de": r"\bbis\b", "fr": r"jusqu", "it": r"finché\s+non|fino a quando non", "es": r"\bhasta\b",
+                 "pt": r"\baté\b", "ja": r"まで", "ko": r"까지", "zh-Hans": r"直到|直至", "zh-Hant": r"直到|直至",
+                 "hi": r"तक नहीं"}
+
+
+def timing_problem(source: str, target: str, source_language: str, target_language: str) -> str | None:
+    pattern = _WHILE.get(source_language)
+    if target_language != "en" or pattern is None or not pattern.search(source):
+        return None
+    if _UNTIL.search(target) and not re.search(_UNTIL_SOURCE.get(source_language, r"(?!)"), source, re.IGNORECASE):
+        return "WHILE_BECAME_UNTIL"
+    return None
+
+
+_WHILE_HINT = {"de": "solange", "fr": "tant que", "it": "finché", "es": "mientras", "pt": "enquanto", "ja": "間は"}
+
+
+def while_hints(source: str, source_language: str) -> tuple[str, ...]:
+    pattern = _WHILE.get(source_language)
+    word = _WHILE_HINT.get(source_language)
+    if pattern and word and pattern.search(source):
+        return (f"Timing: '{word}' means 'while' / 'as long as' (the condition holds during the action), never 'until'.",)
+    return ()
+
+
+# Broken modal endings, e.g. 無効にするしなければならない (a dictionary-form verb
+# followed by しなければならない), which a reader sees as an obvious error.
+_GRAMMAR = {"ja": re.compile(r"(?:する|しる|える|いる|させる|れる)(?:しなければ|しなくては)ならない"),
+            # "der Lenkwinkel 90° größer ist" / "8 V unterhalb liegt": comparison without "als"/"von".
+            "de": re.compile(r"(?<!\bals )\b(?:größer|kleiner|höher|niedriger|länger|kürzer)\s+(?:ist|sind|liegt|liegen)\b"
+                             r"|\b(?:unterhalb|oberhalb)\s+(?:ist|sind|liegt|liegen)\b"),
+            "ko": re.compile(r"(?:한다|하다)해야\s*한다")}
+
+
+def grammar_problem(source: str, target: str, source_language: str, target_language: str) -> str | None:
+    pattern = _GRAMMAR.get(target_language)
+    return "BROKEN_GRAMMAR" if pattern and pattern.search(target) else None

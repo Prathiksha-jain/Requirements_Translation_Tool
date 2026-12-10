@@ -51,9 +51,11 @@ RECOGNIZERS = (
         r"(?:\.[A-Za-z0-9-]+)+")),
     # REQ can appear anywhere; other uppercase multi-part hyphen IDs are supported.
     Recognizer(Category.REQUIREMENT_ID, 20, re.compile(
-        LEFT + r"(?=[A-Z0-9_-]*[0-9])(?:"
+        LEFT + r"(?:(?=[A-Z0-9_-]*[0-9])(?:"
         r"(?:[A-Z][A-Z0-9]*[_-])*REQ(?:[_-][A-Z0-9]+)+"
-        r"|(?:[A-Z][A-Z0-9]*-){2,}[A-Z0-9]*[0-9][A-Z0-9]*)" + RIGHT)),
+        r"|(?:[A-Z][A-Z0-9]*-){2,}[A-Z0-9]*[0-9][A-Z0-9]*)"
+        # Document/part codes without digits, e.g. IAST-TP-JA (3+ uppercase parts).
+        r"|(?:[A-Z][A-Z0-9]+-){2,}[A-Z][A-Z0-9]+)" + RIGHT)),
     Recognizer(Category.DTC, 21, re.compile(LEFT + r"(?:DTC[ \t]+)?[PBCU][0-3][0-9A-F]{3}" + RIGHT)),
     Recognizer(Category.HEX_VALUE, 22, re.compile(LEFT + r"0[xX][0-9A-Fa-f]+" + RIGHT)),
     Recognizer(Category.TECHNICAL_IDENTIFIER, 23, re.compile(

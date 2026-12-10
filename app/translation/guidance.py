@@ -17,9 +17,13 @@ class Guidance:
     memory: tuple[dict, ...] = ()
     # Problems a meaning check found in an earlier translation of this text.
     feedback: tuple[str, ...] = ()
+    # Exact readings of tricky source phrases (e.g. Japanese 以上 = at least).
+    hints: tuple[str, ...] = ()
 
     def instruction(self) -> str:
         parts = [terminology_instruction(list(self.terms)), memory_instruction(list(self.memory))]
+        if self.hints:
+            parts.append("Read these source phrases exactly:\n" + "\n".join(f"- {hint}" for hint in self.hints))
         if self.feedback:
             parts.append("An earlier translation of this requirement changed its meaning. Avoid these problems:\n"
                          + "\n".join(f"- {issue}" for issue in self.feedback))

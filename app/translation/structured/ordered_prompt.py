@@ -105,4 +105,8 @@ def inline_messages(request: TranslationRequest, source: str, retry_reason: str 
         source_language=language_display_name(request.unit.source_language),
         target_language=language_display_name(target),
         modality=MODALITY.get(str(target), MODALITY["en"]))
+    if not request.protected_values:
+        # Without this, a model that saw the [S1] format example may replace an
+        # ordinary phrase (such as "30 days") with an invented marker.
+        conversation[1]["content"] += "\nThis text has no slot markers: translate every word as text and never write [S1] or any other marker."
     return conversation

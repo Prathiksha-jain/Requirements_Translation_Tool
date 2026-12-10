@@ -318,3 +318,94 @@ def test_strength_retry_and_fallback(tmp_path, monkeypatch):
     assert result["translated_text"] == "CTRL_PSI should keep it." and result["strength_corrected"]
     assert result["strength_problem"] is None
     assert [name for name, _ in feedback_seen] == ["big", "small", "small"]
+
+
+def test_boundary_hints_spell_out_inclusive_japanese_and_korean():
+    from app.translation.language_quality import boundary_hints
+    hints = boundary_hints("バッテリー電圧が9 V以上16 V以下、200 msを超えて", "ja")
+    assert any("at least 9 V" in hint for hint in hints)
+    assert any("at most 16 V" in hint for hint in hints)
+    assert any("200 ms" in hint and "strict" in hint for hint in hints)
+    assert any("at least 9 V" in hint for hint in boundary_hints("배터리 전압이 9 V 이상", "ko"))
+    assert boundary_hints("The ECU shall start.", "en") == ()
+
+
+def test_guidance_hints_are_not_presented_as_earlier_errors():
+    from app.translation.guidance import Guidance
+    text = Guidance(hints=("Comparison boundary: x",)).instruction()
+    assert "Read these source phrases exactly" in text and "earlier translation" not in text
+
+
+def test_pdf_wrap_keeps_space_between_number_and_unit():
+    from app.documents.pdf import _join_visual_wrap
+    assert _join_visual_wrap("信号が200", "msを超えて") == "信号が200 msを超えて"
+    assert _join_visual_wrap("FUNC_", "CHARGE") == "FUNC_CHARGE"
+
+
+def test_uppercase_document_code_is_protected():
+    from app.protection.patterns import RECOGNIZERS
+    from app.protection.models import ProtectionCategory
+    pattern = next(r.pattern for r in RECOGNIZERS if r.category == ProtectionCategory.REQUIREMENT_ID)
+    assert pattern.search("IAST-TP-JA 1 / 2").group() == "IAST-TP-JA"
+    assert pattern.search("a well-known fact") is None
+
+
+def test_pdf_wrap_keeps_word_before_identifier_separate():
+    from app.documents.pdf import _join_visual_wrap
+    assert _join_visual_wrap("muss die ECU", "FUNC_BOOST deaktivieren.") == "muss die ECU FUNC_BOOST deaktivieren."
+    assert _join_visual_wrap("BRK_PDL_", "SW") == "BRK_PDL_SW"
+
+
+def test_negated_permission_is_a_prohibition_not_a_permission():
+    from app.translation.language_quality import strength_problem
+    assert strength_problem("Die Bremse darf nicht gelöst werden.", "The brake shall not be released.", "de", "en") is None
+    assert strength_problem("Das Display darf den Wert anzeigen.", "The display shall show the value.", "de", "en") == "PERMISSION_CHANGED"
+
+
+def test_judge_that_calls_every_point_equivalent_is_only_minor():
+    import json
+    from app.validation.meaning import parse_verdict
+    raw = json.dumps({"verdict": "different", "issues": ["'prüfen' vs 'überprüfen' is equivalent.",
+                                                          "'losfährt' is slightly different in nuance but does not change the implementation."]})
+    assert parse_verdict(raw)["verdict"] == "minor"
+    raw = json.dumps({"verdict": "different", "issues": ["'at least' became 'more than'."]})
+    assert parse_verdict(raw)["verdict"] == "different"
+
+
+def test_inline_prompt_without_slots_forbids_markers():
+    from app.domain.models import TranslationRequest, TranslationUnit
+    from app.translation.structured.ordered_prompt import inline_messages
+    unit = TranslationUnit(unit_id="u", source_text="Store entries for 30 days.", source_language="en",
+                           target_language="ko", source_reference={"source_type": "text"})
+    conversation = inline_messages(TranslationRequest(unit=unit), unit.source_text)
+    assert "never write [S1]" in conversation[1]["content"]
+
+
+def test_while_must_not_become_until():
+    from app.translation.language_quality import timing_problem, while_hints
+    fr = "Le frein ne doit pas être desserré tant que la vitesse est inférieure à 3 km/h."
+    assert timing_problem(fr, "The brake shall not be released until the speed is less than 3 km/h.", "fr", "en") == "WHILE_BECAME_UNTIL"
+    assert timing_problem(fr, "The brake shall not be released while the speed is less than 3 km/h.", "fr", "en") is None
+    assert timing_problem("finché non arriva", "until it arrives", "it", "en") is None
+    assert "never 'until'" in while_hints(fr, "fr")[0]
+
+
+def test_english_shared_modal_is_not_weakened_obligation():
+    from app.translation.language_quality import modality_problem
+    hi = "ECU को फॉलबैक मोड में जाना होगा और DTC सेट करना होगा।"
+    assert modality_problem(hi, "The ECU shall enter fallback mode and set the DTC.", "hi", "en") is None
+    assert modality_problem(hi, "The ECU enters fallback mode and sets the DTC.", "hi", "en") == "MODALITY_WEAKENED"
+
+
+def test_dropped_comparison_is_caught_but_time_limits_are_not_forced():
+    from app.translation.language_quality import boundary_problem
+    assert boundary_problem("If the signal is invalid for more than 200 ms", "信号が200 ms間無効な場合", "en", "ja") == "COMPARISON_MISSING"
+    assert boundary_problem("Wenn das Signal länger als 200 ms ungültig ist", "If the signal is invalid for longer than 200 ms", "de", "en") is None
+    assert boundary_problem("send within 50 ms", "50 msで送信する", "en", "ja") is None
+    assert boundary_problem("50 ms以内に送信", "send within 50 ms", "ja", "en") is None
+
+
+def test_broken_japanese_modal_ending_is_caught():
+    from app.translation.language_quality import grammar_problem
+    assert grammar_problem("", "ECUはFUNC_BOOSTを無効にするしなければならない。", "en", "ja") == "BROKEN_GRAMMAR"
+    assert grammar_problem("", "ECUはFUNC_BOOSTを無効にしなければならない。", "en", "ja") is None

@@ -61,6 +61,12 @@ def _join_visual_wrap(left: str, right: str) -> str:
             for match in recognizer.pattern.finditer(combined):
                 if not match.start() < len(left) < match.end():
                     continue
+                # A wrap between a number and its unit ("200" / "ms") is the
+                # authored space at a line end (common in Japanese/Chinese
+                # layout), so keep the standard separated form "200 ms".
+                if (recognizer.category == ProtectionCategory.NUMBER_WITH_UNIT
+                        and left[-1].isdigit() and right[0].isalpha()):
+                    return left + ' ' + right
                 # Mixed-case fragments can be ordinary prose following an ID.
                 # Keep their separator rather than guessing a textual suffix.
                 # Numeric/hex/unit recognizers retain their own exact syntax.
@@ -72,7 +78,9 @@ def _join_visual_wrap(left: str, right: str) -> str:
                 left_part = combined[match.start():len(left)]
                 if (recognizer.category in _TEXTUAL_WRAP_CATEGORIES
                         and not (left_part.endswith(('_', '-')) or right.startswith(('_', '-'))
-                                 or left_part == left_part.upper())):
+                                 or ('_' in left_part or '-' in left_part))):
+                    # "ECU" + "FUNC_BOOST" is two words; a broken identifier
+                    # already shows its separator on the left ("BRK_PD" + "L_SW").
                     continue
                 return combined
     return left + ' ' + right

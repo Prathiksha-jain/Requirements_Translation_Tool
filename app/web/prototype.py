@@ -21,7 +21,8 @@ from app.translation.structured.trace import capture_trace
 from app.validation.meaning import check_meaning
 from app.domain.exceptions import EngineOutputError
 from app.protection.exceptions import PlaceholderIntegrityError
-from app.translation.language_quality import protected_prose, strength_problem
+from app.translation.language_quality import (boundary_hints, boundary_problem, modality_problem, protected_prose,
+                                              strength_problem, timing_problem, while_hints, grammar_problem)
 from app.translation.structured.slots import StructuredOutputError
 
 # Output-validation failures that another model may get right.
@@ -29,11 +30,25 @@ FALLBACK_ERRORS = (EngineOutputError, StructuredOutputError, PlaceholderIntegrit
 STRENGTH_FEEDBACK = {
     "RECOMMENDATION_CHANGED": ("The source states a recommendation, not a mandatory requirement. Translate it with the "
         "recommendation form (English 'should', German 'sollte', French 'devrait', Spanish 'debería', Italian "
-        "'dovrebbe', Portuguese 'deveria', Japanese 〜することが望ましい, Chinese 宜/建议, Korean 〜하는 것이 바람직하다), "
+        "'dovrebbe', Portuguese 'deveria', Japanese 〜することが望ましい, Chinese 宜/建议, Korean 〜하는 것이 바람직하다, Hindi 〜करना वांछनीय है), "
         "never with 'shall' or 'must'."),
     "PERMISSION_CHANGED": ("The source states a permission. Translate it with the permission form (English 'may', "
         "German 'darf'/'kann', French 'peut', Spanish 'puede', Italian 'può', Portuguese 'pode', Japanese 〜してもよい, "
         "Chinese 可以, Korean 〜할 수 있다), never as an obligation."),
+    "COMPARISON_BOUNDARY": ("Keep the exact comparison boundary. 'more than / greater than / exceeds / above / "
+        "less than / below' are strict; 'at least / at most / or more / or less' include the boundary. Japanese "
+        "以上/以下 and Korean 이상/이하 are inclusive (= at least / at most); 超/を超える/未満 and 초과/미만 are strict."),
+    "INCLUSIVE_LOST": ("The source range includes both limits. Say so explicitly in the translation (English "
+        "'inclusive', German 'einschließlich', French 'inclus', Chinese 含边界值, Japanese 以上〜以下, Korean 이상 〜 이하)."),
+    "COMPARISON_MISSING": ("The source compares a value with a limit (more than / less than / at least / at most / "
+        "between). Keep that comparison word in the translation; never drop it."),
+    "BROKEN_GRAMMAR": ("The previous translation had a broken construction. Write fully grammatical sentences: join "
+        "verb and modal correctly (Japanese 無効にしなければならない, not 無効にするしなければならない) and write German "
+        "comparisons as 'größer als 90°' / 'unter 8 V', never '90° größer ist' / '8 V unterhalb liegt'."),
+    "WHILE_BECAME_UNTIL": ("The source condition means 'while' / 'as long as' (the action is affected during the "
+        "whole time the condition holds). Translate it with 'while' or 'as long as', never 'until'."),
+    "MODALITY_WEAKENED": ("Every mandatory statement in the source (shall / must / しなければならない / 必须 / 해야 한다 / "
+        "muss) must stay mandatory in the translation, including second and later statements."),
 }
 
 
@@ -90,7 +105,8 @@ class PrototypeTranslator:
         source, target = str(unit.source_language), str(unit.target_language)
         terms = self.glossary.required_terms(unit.source_text, source, target)
         similar = self.memory.similar(source, target, unit.source_text) if self.settings.use_translation_memory else []
-        return Guidance(terms=tuple(terms), memory=tuple(similar))
+        hints = (boundary_hints(unit.source_text, source) + while_hints(unit.source_text, source)) if target != source else ()
+        return Guidance(terms=tuple(terms), memory=tuple(similar), hints=hints)
 
     def memory_match(self, unit: TranslationUnit) -> dict | None:
         if not self.settings.use_translation_memory:
@@ -141,7 +157,7 @@ class PrototypeTranslator:
                 if meaning["verdict"] == "different" and meaning["issues"]:
                     # One corrective attempt: retranslate with the problems the
                     # meaning check found, and keep it only if it checks better.
-                    retry_guidance = Guidance(terms=guidance.terms, memory=guidance.memory,
+                    retry_guidance = Guidance(terms=guidance.terms, memory=guidance.memory, hints=guidance.hints,
                                               feedback=tuple(meaning["issues"]))
                     try:
                         retried, retry_canonical, retry_traces = self._attempt(model, unit, terms, retry_guidance)
@@ -188,23 +204,35 @@ class PrototypeTranslator:
 
     @staticmethod
     def _strength(unit: TranslationUnit, translation: str) -> str | None:
-        return strength_problem(protected_prose(unit.source_text), protected_prose(translation),
-                                str(unit.source_language), str(unit.target_language))
+        """Deterministic meaning problems worth one corrective retry."""
+        source, target = protected_prose(unit.source_text), protected_prose(translation)
+        languages = (str(unit.source_language), str(unit.target_language))
+        for check in (strength_problem, boundary_problem, modality_problem, timing_problem, grammar_problem):
+            problem = check(source, target, *languages)
+            if problem:
+                return problem
+        return None
 
     def _fix_strength(self, model, unit, terms, guidance, result, canonical, traces):
-        """Retry once when a recommendation/permission changed strength (should -> shall)."""
+        """Retry (at most twice) when a deterministic check finds a meaning change
+        (should -> shall, strict vs inclusive boundary, weakened obligation).
+        Feedback accumulates, so fixing one problem cannot reintroduce another."""
         problem = self._strength(unit, result.translated_text)
-        if not problem:
-            return result, canonical, traces, False
-        retry_guidance = Guidance(terms=guidance.terms, memory=guidance.memory,
-                                  feedback=guidance.feedback + (STRENGTH_FEEDBACK[problem],))
-        try:
-            retried = self._attempt(model, unit, terms, retry_guidance)
-        except Exception:
-            return result, canonical, traces, False
-        if self._strength(unit, retried[0].translated_text):
-            return result, canonical, traces, False
-        return (*retried, True)
+        feedback = guidance.feedback
+        for _ in range(2):
+            if not problem:
+                break
+            feedback = feedback + (STRENGTH_FEEDBACK[problem],) if STRENGTH_FEEDBACK[problem] not in feedback else feedback
+            retry_guidance = Guidance(terms=guidance.terms, memory=guidance.memory, hints=guidance.hints, feedback=feedback)
+            try:
+                retried = self._attempt(model, unit, terms, retry_guidance)
+            except Exception:
+                break
+            retry_problem = self._strength(unit, retried[0].translated_text)
+            if not retry_problem:
+                return (*retried, True)
+            problem = retry_problem
+        return result, canonical, traces, False
 
     @staticmethod
     def _meaning(model, unit: TranslationUnit, translation: str, terms: tuple[str, ...]) -> dict:
@@ -212,7 +240,8 @@ class PrototypeTranslator:
             source_language=unit.target_language, target_language=unit.source_language,
             source_reference=unit.source_reference)
         return check_meaning(lambda: TranslationService(model).translate(back_unit, terms).translated_text,
-                             model, unit.source_text, str(unit.source_language), translation)
+                             model, unit.source_text, str(unit.source_language), translation,
+                             str(unit.target_language))
 
     @staticmethod
     def _terms(guidance: Guidance) -> list[dict]:

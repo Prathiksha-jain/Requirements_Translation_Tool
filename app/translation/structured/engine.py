@@ -29,7 +29,15 @@ def space_slots(canonical: str, target_language: str) -> str:
     if target_language in UNSPACED_LANGUAGES:
         return canonical
     canonical = re.sub(r"(?<=[^\W\d_])(?=__IAST_P[0-9]{4}__)", " ", canonical)
+    if target_language == "ko":
+        # Korean particles attach to the word before them: "DTC C1234를",
+        # not "DTC C1234 를".
+        return re.sub(r"(?<=__)(?<=__IAST_P[0-9]{4}__) +(?=" + KOREAN_PARTICLE + r")", "", canonical)
     return re.sub(r"(?<=__)(?<=__IAST_P[0-9]{4}__)(?=[^\W\d_])", " ", canonical)
+
+
+KOREAN_PARTICLE = (r"(?!이상|이하|이내)(?:을|를|이|가|은|는|에|의|와|과|로|으로|에서|에게|보다|까지|부터|만|도|이고|이며|이면|인|"
+                   r"이내)(?=$|[\s,.)\]」。]|[가-힣]{0,3}(?:$|[\s,.)。]))")
 
 MAX_ATTEMPTS = 2
 RETRYABLE_CODES = frozenset(("SEGMENT_CONTENT_ERROR", "SEGMENT_SCHEMA_ERROR", "COPIED_SOURCE",
@@ -44,6 +52,8 @@ RETRY_REASONS = {
     "COMPARISON_DUPLICATED": "it added a comparison word next to a slot that already contains its comparison operator. Do not add such words.",
     "MODALITY_WEAKENED": "the source states a mandatory requirement (shall/must) but the translation lost the obligation in at least one statement. Use the mandatory modal form for every mandatory statement.",
     "COMPARISON_BOUNDARY": "it changed a strict comparison (more than / less than / exceeds) into an inclusive one (at least / at most, 以上 / 以下, 이상 / 이하) or the reverse. Keep the exact boundary.",
+    "INCLUSIVE_LOST": "it dropped that the range includes its limits (inclusive). Say explicitly that both limits are included.",
+    "COMPARISON_MISSING": "it dropped a comparison word (more than / less than / at least / at most / exceeds, 超える / 未満 / 以上 / 以下). Keep the comparison exactly.",
 }
 
 class StructuredDecoding(QwenDecoding):
