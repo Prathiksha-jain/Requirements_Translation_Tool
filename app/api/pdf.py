@@ -1,6 +1,6 @@
 """The browser's multipart upload, persisted review, export and download contract."""
 from collections.abc import Callable
-from typing import TypeVar
+from typing import Literal, TypeVar
 from urllib.parse import quote
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import Response
@@ -10,6 +10,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException
 
 from app.domain.enums import Language
+from app.domain.languages import is_supported_pair
 from app.documents.pdf import DocumentError
 from app.documents.jobs import PdfJobManager, ReviewConflict
 
@@ -67,9 +68,9 @@ async def upload(request: Request) -> dict:
 
     bounded = Request(request.scope, receive=bounded_receive)
     try:
-        async with bounded.form(max_files=1, max_fields=1, max_part_size=65536) as form:
-            if set(form) != {'file', 'source_language'}:
-                raise HTTPException(422, 'Upload requires exactly file and source_language.')
+        async with bounded.form(max_files=1, max_fields=2, max_part_size=65536) as form:
+            if not {'file', 'source_language'} <= set(form) <= {'file', 'source_language', 'target_language'}:
+                raise HTTPException(422, 'Upload requires file and source_language, with an optional target_language.')
             file = form['file']
             if not isinstance(file, UploadFile) or not file.filename:
                 raise HTTPException(422, 'Select a named PDF file.')
@@ -77,13 +78,19 @@ async def upload(request: Request) -> dict:
                 source = Language(form['source_language'])
             except (ValueError, TypeError):
                 raise HTTPException(422, 'Select a supported source language.')
-            if source == Language.ENGLISH:
-                raise HTTPException(422, 'Select a non-English source language for PDF translation.')
+            try:
+                target = Language(form.get('target_language') or Language.ENGLISH.value)
+            except (ValueError, TypeError):
+                raise HTTPException(422, 'Select a supported target language.')
+            if source == target:
+                raise HTTPException(422, 'Select a target language different from the source language.')
+            if not is_supported_pair(source, target):
+                raise HTTPException(422, 'Translate PDFs from or into English (English paired with another supported language).')
             content = await file.read(maximum + 1)
             if len(content) > maximum:
                 raise HTTPException(413, 'PDF exceeds the configured upload limit.')
             job_id = await run_in_threadpool(boundary,
-                lambda: manager(request).create(file.filename, source, content))
+                lambda: manager(request).create(file.filename, source, content, target))
             return {'job_id': job_id}
     except MultiPartException as exc:
         raise HTTPException(422, 'Invalid PDF upload form.') from exc
@@ -117,8 +124,8 @@ def reprocess(job_id: str, request: Request) -> dict:
 
 
 @router.post('/jobs/{job_id}/export')
-def export(job_id: str, request: Request) -> dict:
-    job = boundary(lambda: manager(request).export(job_id))
+def export(job_id: str, request: Request, layout: Literal['original', 'reflow'] = 'original') -> dict:
+    job = boundary(lambda: manager(request).export(job_id, layout))
     return {'job': job, 'download_url': f'/api/v1/pdf/jobs/{job_id}/download'}
 
 

@@ -11,6 +11,11 @@ class Language(StrEnum):
     TRADITIONAL_CHINESE = "zh-Hant"
     HINDI = "hi"
     SPANISH = "es"
+    GERMAN = "de"
+    FRENCH = "fr"
+    ITALIAN = "it"
+    PORTUGUESE = "pt"
+    KOREAN = "ko"
 
 
 LANGUAGE_NAMES: Mapping[Language, str] = MappingProxyType({
@@ -20,6 +25,11 @@ LANGUAGE_NAMES: Mapping[Language, str] = MappingProxyType({
     Language.TRADITIONAL_CHINESE: "Traditional Chinese",
     Language.HINDI: "Hindi",
     Language.SPANISH: "Spanish",
+    Language.GERMAN: "German",
+    Language.FRENCH: "French",
+    Language.ITALIAN: "Italian",
+    Language.PORTUGUESE: "Portuguese",
+    Language.KOREAN: "Korean",
 })
 
 

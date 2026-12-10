@@ -233,7 +233,7 @@ def translate_english(engine: QwenTranslationEngine, request: TranslationRequest
                 if attempt == 0:
                     # Corrupt/control characters are never replayed as model
                     # context. Other rejected prose remains assistant data only.
-                    previous = None if exc.code in {"CONTROL_CHARACTER", "REPLACEMENT_CHARACTER", "RESERVED_TOKEN"} else text
+                    previous = None if exc.code in {"CONTROL_CHARACTER", "REPLACEMENT_CHARACTER", "RESERVED_TOKEN", "COPIED_SOURCE", "WRONG_LANGUAGE", "WRONG_SCRIPT"} else text
                     prompt = retry_prompt(protected_source, instructions, QUALITY_RETRY, previous)
                     continue
                 raise EngineOutputError("OUTPUT_CONTRACT", text) from exc

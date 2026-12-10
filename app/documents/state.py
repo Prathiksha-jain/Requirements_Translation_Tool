@@ -3,12 +3,32 @@ from time import time
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.domain.enums import Language
+
 
 class DocumentLabel(BaseModel):
     model_config = ConfigDict(extra='forbid')
     text: str
     page: int = Field(ge=1)
     order: int = Field(ge=1)
+
+
+Box = tuple[float, float, float, float]
+
+
+class UnitLayout(BaseModel):
+    """Where and how a prose unit was drawn on its source page."""
+    model_config = ConfigDict(extra='forbid')
+    bbox: Box
+    lines: list[Box] = Field(default_factory=list)
+    font_size: float = Field(default=11, gt=0, le=500)
+    color: str = Field(default='#000000', pattern=r'^#[0-9a-f]{6}$')
+    bold: bool = False
+    italic: bool = False
+    serif: bool = False
+    monospace: bool = False
+    align: Literal['left', 'center', 'right', 'justify'] = 'left'
+    rotation: Literal[0, 90, 180, 270] = 0
 
 
 class PdfUnit(BaseModel):
@@ -29,6 +49,8 @@ class PdfUnit(BaseModel):
     revision: int = 0
     attempts: int = 0
     reused_translation: bool = False
+    layout: UnitLayout | None = None
+    quality_warnings: list[str] = Field(default_factory=list)
 
     @property
     def status(self) -> str:
@@ -43,7 +65,7 @@ class PdfJob(BaseModel):
     job_id: str = Field(pattern=r'^[0-9a-f]{32}$')
     filename: str
     source_language: str
-    target_language: Literal['en'] = 'en'
+    target_language: Language = Language.ENGLISH
     created: float = Field(default_factory=time)
     updated: float = Field(default_factory=time)
     status: Literal['queued', 'translating', 'review_required', 'ready', 'exported', 'failed'] = 'queued'
@@ -51,7 +73,9 @@ class PdfJob(BaseModel):
     units: list[PdfUnit] = Field(default_factory=list)
     error: str | None = None
     source_pdf_path: Literal['source.pdf'] = 'source.pdf'
-    output_pdf_path: Literal['translated_en.pdf'] | None = None
+    output_pdf_path: Literal['translated.pdf', 'translated_en.pdf'] | None = None
+    output_layout: Literal['original', 'reflow'] | None = None
+    export_warnings: list[str] = Field(default_factory=list)
 
     def public(self) -> dict:
         data = self.model_dump(exclude={'source_pdf_path', 'output_pdf_path'})
@@ -63,5 +87,6 @@ class PdfJob(BaseModel):
             translated_units=sum(u.translation_status == 'translated' for u in self.units),
             reused_units=sum(u.reused_translation for u in self.units),
             failed_units=sum(u.translation_status == 'failed' for u in self.units),
-            approved_units=sum(u.approved for u in self.units), has_output=self.output_pdf_path is not None)
+            approved_units=sum(u.approved for u in self.units), has_output=self.output_pdf_path is not None,
+            warning_units=sum(bool(u.quality_warnings) for u in self.units))
         return data

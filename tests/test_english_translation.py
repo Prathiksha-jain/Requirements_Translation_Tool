@@ -75,7 +75,7 @@ def test_plain_source_and_cached_routes(engine, boundary, monkeypatch):
     english = translator.translate(unit('ドアを閉じること。', 'ja', 'en'), ())
     assert english['prompt_version'] == 'qwen_english_literals_v10'
     other = translator.translate(unit(), ())
-    assert other['prompt_version'] == 'qwen_ordered_slots_v2'
+    assert other['prompt_version'] == 'qwen_ordered_slots_v3'
     assert len(loads) == 1 and len(boundary.instances[-1].calls) == 2
     assert 'grammar' in boundary.instances[-1].calls[-1]
 
