@@ -213,7 +213,7 @@ def test_manual_api_quality_rejection_is_sanitized(api_client, engine, boundary,
 def test_pdf_uses_same_quality_gate_without_outer_retry(pdf_client, engine, boundary, monkeypatch, outputs, status):
     client, manager, _ = pdf_client
     translator = PrototypeTranslator(manager.settings)
-    monkeypatch.setattr(translator, '_get_engine', lambda: engine)
+    monkeypatch.setattr(translator, '_get_engine', lambda *args: engine)
     manager.translator = translator
     completions(boundary, monkeypatch, outputs)
     response = upload(client, pdf_bytes((SOURCE,)))

@@ -9,11 +9,12 @@ from app.translation.qwen import QwenTranslationEngine
 from app.translation.qwen_metadata import QwenMetadata, QwenDecoding
 from app.translation.structured import ordered_prompt as prompt
 from app.translation.structured.slots import split_source, StructuredOutputError
-from app.translation.structured.ordered import abstract_source, ordered_grammar, parse_ordered, reconstruct_ordered
+from app.translation.structured.ordered import abstract_source, inline_to_parts, ordered_grammar, parse_ordered, reconstruct_ordered
 from app.translation.structured.trace import StructuredTrace, observe
 from app.translation.language_quality import (boundary_problem, language_problem, modality_problem,
     protected_prose, redundancy_problem)
 from app.protection.patterns import CANONICAL_PLACEHOLDER
+from app.translation.guidance import current_guidance
 
 UNSPACED_LANGUAGES = frozenset(("ja", "zh-Hans", "zh-Hant"))
 
@@ -50,19 +51,21 @@ class StructuredDecoding(QwenDecoding):
     output_budget_rule: Literal["min(max_tokens, max(192, 4*source_tokens + 24*fields + 64))", "max(96, 3*source_tokens + 20*slots + 32); reject above max_tokens"] = "max(96, 3*source_tokens + 20*slots + 32); reject above max_tokens"
 
 class StructuredMetadata(QwenMetadata):
-    engine_id: Literal["qwen3-4b-instruct-2507-q5km-structured"] = "qwen3-4b-instruct-2507-q5km-structured"
+    engine_id: Literal["qwen3-4b-instruct-2507-q5km-structured", "qwen3-14b-q5km-structured"] = "qwen3-4b-instruct-2507-q5km-structured"
     decoding_configuration: StructuredDecoding
     structured_schema_version: Literal[1, 2] = 2
 
 class StructuredQwenEngine(QwenTranslationEngine):
     engine_id = "qwen3-4b-instruct-2507-q5km-structured"
 
-    def __init__(self, model_dir: Path, *, decoding: StructuredDecoding | None = None) -> None:
+    def __init__(self, model_dir: Path, *, decoding: StructuredDecoding | None = None, profile: str = "qwen") -> None:
         selected = decoding or StructuredDecoding()
         # Reuse the verified single local model loader, not the historical translation method.
-        super().__init__(model_dir, decoding=QwenDecoding(**selected.model_dump(exclude={"output_budget_rule"})))
+        super().__init__(model_dir, decoding=QwenDecoding(**selected.model_dump(exclude={"output_budget_rule"})),
+                         profile=profile)
+        self.engine_id = self.profile.engine_id + "-structured"
         self.decoding = selected
-        self.metadata = StructuredMetadata(
+        self.metadata = StructuredMetadata(engine_id=self.engine_id,
             model=self.metadata.model, prompt_id=prompt.PROMPT_ID, prompt_sha256=prompt.PROMPT_SHA256,
             decoding_configuration=selected, model_load_duration_ms=self.metadata.model_load_duration_ms,
             device=self.metadata.device)
@@ -71,7 +74,8 @@ class StructuredQwenEngine(QwenTranslationEngine):
     def _install_chat_handler(self) -> None:
         from llama_cpp.llama_chat_format import ChatFormatterResponse, chat_formatter_to_chat_completion_handler
         def formatter(messages, **kwargs):
-            return ChatFormatterResponse(prompt=prompt.render_chat(messages), stop=["<|im_end|>"], added_special=True)
+            return ChatFormatterResponse(prompt=prompt.render_chat(messages) + self.assistant_prefix,
+                                         stop=["<|im_end|>"], added_special=True)
         self._runtime.chat_handler = chat_formatter_to_chat_completion_handler(formatter)
 
     def close(self) -> None:
@@ -109,8 +113,8 @@ class StructuredQwenEngine(QwenTranslationEngine):
                         continue
                     raise
                 if soft and attempt + 1 < MAX_ATTEMPTS:
-                    # Lost obligation is retried once, then left to human review.
-                    retry_reason = RETRY_REASONS[soft]
+                    # Lost obligation or glossary term is retried once, then left to human review.
+                    retry_reason = self._soft_reason(soft, canonical, str(unit.target_language))
                     continue
                 return TranslationResult(unit_id=unit.unit_id,source_text=unit.source_text,
                     translated_text=canonical,source_language=unit.source_language,
@@ -121,6 +125,15 @@ class StructuredQwenEngine(QwenTranslationEngine):
         except Exception as exc:
             raise TranslationEngineError("Local constrained Qwen inference failed.") from exc
 
+    @staticmethod
+    def _soft_reason(code: str, canonical: str, target_language: str) -> str:
+        if code != "TERMINOLOGY":
+            return RETRY_REASONS[code]
+        from app.terminology.glossary import Glossary
+        missing = Glossary.missing_terms(list(current_guidance().terms), canonical, target_language)
+        listed = ", ".join(f'"{term.source}" must be "{term.target}"' for term in missing)
+        return f"it did not use the required glossary terminology ({listed})."
+
     def _ordered_attempt(self, request: TranslationRequest, plan, source: str, grammar,
                          retry_reason: str | None) -> tuple[str, str | None]:
         """One constrained completion plus deterministic quality checks.
@@ -129,7 +142,11 @@ class StructuredQwenEngine(QwenTranslationEngine):
         Hard problems raise StructuredOutputError.
         """
         unit = request.unit
-        conversation = prompt.messages(request, source, retry_reason)
+        inline = self.profile.slot_mode == "inline"
+        conversation = (prompt.inline_messages if inline else prompt.messages)(request, source, retry_reason)
+        guidance = current_guidance()
+        if guidance.instruction():
+            conversation[1]["content"] = guidance.instruction() + "\n\n" + conversation[1]["content"]
         with self._lock:
             source_count = len(self._runtime.tokenize(source.encode(),add_bos=False,special=False))
             prompt_count = len(self._runtime.tokenize(prompt.render_chat(conversation).encode(),add_bos=False,special=True))
@@ -137,7 +154,8 @@ class StructuredQwenEngine(QwenTranslationEngine):
             if budget > self.decoding.max_tokens or prompt_count + budget > self.decoding.context_size:
                 raise InputTooLongError("Complete structured prompt and output budget exceed context.")
             inference_start = perf_counter()
-            response = self._runtime.create_chat_completion(messages=conversation, grammar=grammar,
+            response = self._runtime.create_chat_completion(messages=conversation,
+                grammar=None if inline else grammar,
                 max_tokens=budget, seed=self.decoding.seed, temperature=0.7, top_p=0.8,
                 top_k=20, min_p=0.0, repeat_penalty=1.0, stream=False)
             inference_seconds = perf_counter() - inference_start
@@ -151,6 +169,10 @@ class StructuredQwenEngine(QwenTranslationEngine):
         observe(StructuredTrace(raw_model_output=raw, **timing))
         if choice["finish_reason"] != "stop":
             raise StructuredOutputError("OUTPUT_LIMIT",raw)
+        if inline:
+            if "<think" in raw or "</think" in raw:
+                raise StructuredOutputError("SEGMENT_CONTENT_ERROR", raw)
+            raw = inline_to_parts(raw)
         translated = parse_ordered(raw, plan, request.protected_values)
         canonical = reconstruct_ordered(plan, translated)
         canonical = space_slots(canonical, str(unit.target_language))
@@ -167,4 +189,8 @@ class StructuredQwenEngine(QwenTranslationEngine):
         # short words that are spelled the same in both languages ("Signal").
         soft = (modality_problem(source_prose, target_prose, str(unit.source_language), str(unit.target_language))
                 or boundary_problem(source_prose, target_prose, str(unit.source_language), str(unit.target_language)))
+        if not soft and guidance.terms:
+            from app.terminology.glossary import Glossary
+            if Glossary.missing_terms(list(guidance.terms), canonical, str(unit.target_language)):
+                soft = "TERMINOLOGY"
         return canonical, soft

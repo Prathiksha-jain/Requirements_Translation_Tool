@@ -29,6 +29,14 @@ browser. Outputs are drafts requiring engineering review.
 - Engineering literals (requirement IDs, signals, DTCs, hex values, numbers with
   units, comparisons) are never produced by the model; Python restores them exactly.
 
+## Linux, larger model and quality checks
+
+On Linux with an NVIDIA GPU start the app with `./START_IAST.sh`. The app can
+use a second, larger model (Qwen3 14B) for the best quality, checks the meaning
+of each translation by back-translation, enforces an automotive glossary and
+reuses approved translations from a translation memory. See
+[docs/LINUX.md](docs/LINUX.md).
+
 ## Run the Prototype
 
 ```powershell

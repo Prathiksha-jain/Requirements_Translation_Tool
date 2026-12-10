@@ -49,6 +49,10 @@ class PdfUnit(BaseModel):
     revision: int = 0
     attempts: int = 0
     reused_translation: bool = False
+    # 'model' or 'translation_memory' (an approved translation reused as-is).
+    translation_origin: Literal['model', 'translation_memory'] | None = None
+    back_translation: str | None = None
+    meaning_verdict: Literal['same', 'minor', 'different', 'unavailable'] | None = None
     layout: UnitLayout | None = None
     quality_warnings: list[str] = Field(default_factory=list)
 
@@ -66,6 +70,8 @@ class PdfJob(BaseModel):
     filename: str
     source_language: str
     target_language: Language = Language.ENGLISH
+    engine: Literal['qwen', 'qwen14b'] | None = None
+    meaning_check: bool = False
     created: float = Field(default_factory=time)
     updated: float = Field(default_factory=time)
     status: Literal['queued', 'translating', 'review_required', 'ready', 'exported', 'failed'] = 'queued'
@@ -86,6 +92,8 @@ class PdfJob(BaseModel):
             review_units=sum(u.kind == 'prose' for u in self.units),
             translated_units=sum(u.translation_status == 'translated' for u in self.units),
             reused_units=sum(u.reused_translation for u in self.units),
+            memory_units=sum(u.translation_origin == 'translation_memory' for u in self.units),
+            meaning_flagged_units=sum(u.meaning_verdict == 'different' for u in self.units),
             failed_units=sum(u.translation_status == 'failed' for u in self.units),
             approved_units=sum(u.approved for u in self.units), has_output=self.output_pdf_path is not None,
             warning_units=sum(bool(u.quality_warnings) for u in self.units))

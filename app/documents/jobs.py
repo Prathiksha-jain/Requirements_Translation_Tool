@@ -97,7 +97,8 @@ class PdfJobManager:
         # Persisted reviews and source artifacts survive restart until retention expiry.
 
     def create(self, filename: str, source: Language, content: bytes,
-               target: Language = Language.ENGLISH) -> str:
+               target: Language = Language.ENGLISH, *, engine: str | None = None,
+               meaning_check: bool = False) -> str:
         require_supported_pair(source, target)
         filename = safe_filename(filename)
         if not content:
@@ -120,7 +121,8 @@ class PdfJobManager:
                 max_pages=self.settings.pdf_max_pages, max_units=self.settings.pdf_max_units,
                 max_characters=self.settings.pdf_max_characters)
             job = PdfJob(job_id=job_id, filename=filename, source_language=source.value,
-                target_language=Language(target), units=document_units(blocks))
+                target_language=Language(target), units=document_units(blocks),
+                engine=engine, meaning_check=meaning_check)
             with self.store.lock:
                 self.store.save(job)
                 self._executor.submit(self._run, job_id)
@@ -141,20 +143,41 @@ class PdfJobManager:
         return 'Local translation failed. Enter a translation for review.'
 
     def _translate(self, job: PdfJob, item: PdfUnit) -> str:
+        return self._translate_full(job, item)['text']
+
+    def _memory_match(self, job: PdfJob, item: PdfUnit) -> str | None:
+        memory = getattr(self.translator, 'memory', None)
+        if memory is None or not self.settings.use_translation_memory:
+            return None
+        match = memory.exact(job.source_language, str(job.target_language), item.original_text)
+        return match['target_text'] if match else None
+
+    def _translate_full(self, job: PdfJob, item: PdfUnit) -> dict:
+        """Translation text plus origin and optional meaning-check result."""
+        remembered = self._memory_match(job, item)
+        if remembered is not None:
+            return {'text': remembered, 'origin': 'translation_memory', 'meaning': None}
         # A leading requirement ID, section number or bullet is kept verbatim
         # and outside the model input, so it cannot move inside the sentence.
         prefix, body = split_frame(item.original_text)
         ranged = literal_range(body, str(job.target_language))
         if ranged is not None:
-            return prefix + ranged
+            return {'text': prefix + ranged, 'origin': 'model', 'meaning': None}
         unit = TranslationUnit(unit_id=item.unit_id, source_text=body,
             source_language=job.source_language, target_language=job.target_language, source_reference={
                 'source_type': 'pdf_block', 'document_id': job.job_id,
                 'location': f'{job.filename}: page {item.page}, block {item.order}'})
-        text = self.translator.translate(unit, ())['translated_text']
+        options = {}
+        if job.engine is not None:
+            options['engine'] = job.engine
+        if job.meaning_check:
+            options['meaning_check'] = True
+        result = self.translator.translate(unit, (), **options)
+        text = result['translated_text']
         if not isinstance(text, str) or not text.strip():
             raise EngineOutputError('OUTPUT_CONTRACT', '')
-        return prefix + text
+        return {'text': prefix + text, 'origin': 'model', 'meaning': result.get('meaning_check'),
+                'missing_terms': result.get('missing_terms') or []}
 
     def _run(self, job_id: str, selected_ids: tuple[str, ...] | None = None) -> None:
         # This cache lives only for this job/worker invocation. The model,
@@ -176,6 +199,7 @@ class PdfJobManager:
                 failure = None
                 text = None
                 reused = False
+                extra: dict = {}
                 # The English adapter owns the bounded, contract-aware retry.
                 with self.store.lock:
                     job = self.store.load(job_id)
@@ -191,14 +215,15 @@ class PdfJobManager:
                     self.store.save(job)
                 try:
                     if item.original_text in accepted:
-                        text = accepted[item.original_text]
+                        text, extra = accepted[item.original_text]
                         # Reuse only a complete service-validated result; keep
                         # the review gate independent and never reuse approval.
                         validate_review(item.original_text, text, approve=True)
                         reused = True
                     else:
-                        text = self._translate(job, item)
-                        accepted[item.original_text] = text
+                        extra = self._translate_full(job, item)
+                        text = extra['text']
+                        accepted[item.original_text] = (text, extra)
                     failure = None
                 except Exception as exc:
                     failure = exc
@@ -212,6 +237,15 @@ class PdfJobManager:
                         item.translation_status = 'translated'
                         item.translation_error = None
                         item.quality_warnings = self._warnings(job, item.original_text, text)
+                        item.translation_origin = extra.get('origin')
+                        meaning = extra.get('meaning') or {}
+                        item.meaning_verdict = meaning.get('verdict')
+                        item.back_translation = meaning.get('back_translation')
+                        if meaning.get('verdict') in ('minor', 'different'):
+                            item.quality_warnings.append(meaning['summary'])
+                        for term in extra.get('missing_terms', []):
+                            item.quality_warnings.append(
+                                f'Glossary term not used: "{term["source"]}" should be "{term["target"]}".')
                     else:
                         item.translation_status = 'failed'
                         item.translation_error = self._message(failure)
@@ -352,6 +386,7 @@ class PdfJobManager:
             item.translation_error = None
             item.machine_translation = None
             item.quality_warnings = []
+            item.meaning_verdict = item.back_translation = item.translation_origin = None
             item.edited = item.reused_translation = False
             item.revision += 1
             job.status, job.current_unit, job.error = 'queued', None, None
@@ -379,6 +414,7 @@ class PdfJobManager:
             # validation is an approval gate; rejection must never lose a saved edit.
             item.current_translation = text
             item.quality_warnings = self._warnings(job, item.original_text, text) if text.strip() else []
+            item.meaning_verdict = item.back_translation = None
             item.edited, item.approved = True, False
             item.revision += 1
             self._invalidate(job)
@@ -402,8 +438,23 @@ class PdfJobManager:
             for item in selected:
                 item.approved = True
                 item.revision += 1
+            self._remember(job, selected)
             self._invalidate(job)
             return self.store.load(job_id).public()
+
+    def _remember(self, job: PdfJob, units: list[PdfUnit]) -> None:
+        """Approved translations become reusable translation-memory entries."""
+        memory = getattr(self.translator, 'memory', None)
+        if memory is None or not self.settings.use_translation_memory:
+            return
+        for item in units:
+            if item.kind != 'prose' or not item.current_translation.strip():
+                continue
+            try:
+                memory.add(job.source_language, str(job.target_language), item.original_text,
+                           item.current_translation, origin='pdf_review')
+            except Exception:  # Memory is a convenience; approval must still succeed.
+                logger.warning('Translation memory update failed: job=%s', job.job_id)
 
     def _exportable(self, job: PdfJob) -> None:
         self._reviewable(job)

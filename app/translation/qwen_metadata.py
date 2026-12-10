@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import Field
 from app.domain.models import DomainModel
 from app.translation.qwen_files import QwenManifest
+from app.translation.profiles import Qwen14Manifest
 
 class QwenDecoding(DomainModel):
     context_size: int = Field(default=4096, ge=256)
@@ -19,8 +20,8 @@ class QwenDecoding(DomainModel):
     output_budget_rule: Literal["min(max_tokens, max(64, 4*source_tokens+32))"] = "min(max_tokens, max(64, 4*source_tokens+32))"
 
 class QwenMetadata(DomainModel):
-    engine_id: Literal["qwen3-4b-instruct-2507-q5km"] = "qwen3-4b-instruct-2507-q5km"
-    model: QwenManifest
+    engine_id: Literal["qwen3-4b-instruct-2507-q5km", "qwen3-14b-q5km"] = "qwen3-4b-instruct-2507-q5km"
+    model: QwenManifest | Qwen14Manifest
     prompt_id: str
     prompt_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     decoding_configuration: QwenDecoding

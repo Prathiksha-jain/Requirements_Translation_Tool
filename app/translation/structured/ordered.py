@@ -154,3 +154,24 @@ def parse_ordered(raw: str, plan: StructuredTranslationPlan,
 
 def reconstruct_ordered(plan: StructuredTranslationPlan, result: OrderedTranslation) -> str:
     return "".join(plan.slots[part - 1].placeholder if type(part) is int else part for part in result.parts)
+
+
+INLINE_SLOT = re.compile(r"\[S([1-9][0-9]*)\]")
+
+
+def inline_to_parts(raw: str) -> str:
+    """Convert plain text with [Sn] markers into the JSON parts format.
+
+    Adjacent markers get an empty text part between them. The result goes
+    through parse_ordered, so slot counts, order rules and every text check
+    are exactly those of the grammar-constrained JSON path.
+    """
+    text = raw.strip()
+    parts: list[dict] = []
+    cursor = 0
+    for match in INLINE_SLOT.finditer(text):
+        parts.append({"t": text[cursor:match.start()]})
+        parts.append({"s": f"S{match.group(1)}"})
+        cursor = match.end()
+    parts.append({"t": text[cursor:]})
+    return json.dumps({"parts": parts}, ensure_ascii=False)

@@ -68,8 +68,8 @@ async def upload(request: Request) -> dict:
 
     bounded = Request(request.scope, receive=bounded_receive)
     try:
-        async with bounded.form(max_files=1, max_fields=2, max_part_size=65536) as form:
-            if not {'file', 'source_language'} <= set(form) <= {'file', 'source_language', 'target_language'}:
+        async with bounded.form(max_files=1, max_fields=4, max_part_size=65536) as form:
+            if not {'file', 'source_language'} <= set(form) <= {'file', 'source_language', 'target_language', 'engine', 'meaning_check'}:
                 raise HTTPException(422, 'Upload requires file and source_language, with an optional target_language.')
             file = form['file']
             if not isinstance(file, UploadFile) or not file.filename:
@@ -86,11 +86,16 @@ async def upload(request: Request) -> dict:
                 raise HTTPException(422, 'Select a target language different from the source language.')
             if not is_supported_pair(source, target):
                 raise HTTPException(422, 'Translate PDFs from or into English (English paired with another supported language).')
+            engine = form.get('engine') or None
+            if engine not in (None, 'qwen', 'qwen14b'):
+                raise HTTPException(422, 'Select a supported local model.')
+            meaning_check = str(form.get('meaning_check') or '').lower() in ('1', 'true', 'on', 'yes')
             content = await file.read(maximum + 1)
             if len(content) > maximum:
                 raise HTTPException(413, 'PDF exceeds the configured upload limit.')
             job_id = await run_in_threadpool(boundary,
-                lambda: manager(request).create(file.filename, source, content, target))
+                lambda: manager(request).create(file.filename, source, content, target,
+                                                engine=engine, meaning_check=meaning_check))
             return {'job_id': job_id}
     except MultiPartException as exc:
         raise HTTPException(422, 'Invalid PDF upload form.') from exc

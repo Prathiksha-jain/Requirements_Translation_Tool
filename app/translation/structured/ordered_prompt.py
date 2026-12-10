@@ -84,3 +84,25 @@ def messages(request: TranslationRequest, source: str, retry_reason: str | None 
 
 def render_chat(conversation: list[dict[str, str]]) -> str:
     return CHAT_TEMPLATE.format(system=conversation[0]["content"], user=conversation[1]["content"])
+
+
+# Inline variant for larger models: plain text with [Sn] markers instead of a
+# JSON parts array. The engine converts it into the same parts structure, so
+# every slot and text check of the JSON path still applies.
+INLINE_PROMPT_ID = "qwen_inline_slots_v1"
+JSON_FORMAT = SYSTEM[SYSTEM.index("Return only JSON"):SYSTEM.index("Preserve negation")]
+INLINE_FORMAT = """Return only the translated requirement as plain text. Write every slot marker ([S1], [S2], ...) exactly once, with its square brackets, at the position where that value belongs in natural {target_language} word order. Never write a slot's value instead of its marker. Translate the whole sentence coherently and completely; do not drop any condition, action or clause.
+Format example: 'within [S1], send [S2]' in Chinese becomes 在[S1]内发送[S2]。
+"""
+SYSTEM_INLINE = SYSTEM.replace(JSON_FORMAT, INLINE_FORMAT)
+INLINE_PROMPT_SHA256 = sha256((SYSTEM_INLINE + "\n" + USER + "\n" + RETRY + "\n" + CHAT_TEMPLATE).encode()).hexdigest()
+
+
+def inline_messages(request: TranslationRequest, source: str, retry_reason: str | None = None) -> list[dict[str, str]]:
+    conversation = messages(request, source, retry_reason)
+    target = request.unit.target_language
+    conversation[0]["content"] = SYSTEM_INLINE.format(
+        source_language=language_display_name(request.unit.source_language),
+        target_language=language_display_name(target),
+        modality=MODALITY.get(str(target), MODALITY["en"]))
+    return conversation

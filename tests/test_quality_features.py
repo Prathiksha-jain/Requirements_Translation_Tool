@@ -1,0 +1,273 @@
+"""Glossary, translation memory, meaning check, model profiles and inline slots."""
+import json
+
+import pytest
+
+from app.config import Settings
+from app.domain.models import TranslationUnit
+from app.memory.store import TranslationMemory, memory_instruction
+from app.terminology.glossary import Glossary, RequiredTerm, term_present, terminology_instruction
+from app.translation.guidance import Guidance, current_guidance, use_guidance
+from app.translation.profiles import PROFILES, auto_gpu_layers, resolve_gpu_layers
+from app.translation.structured.ordered import inline_to_parts, parse_ordered
+from app.translation.structured.slots import StructuredOutputError, split_source
+from app.validation.meaning import JUDGE_GRAMMAR, check_meaning, parse_verdict, summary
+from app.web.prototype import PrototypeTranslator
+
+
+@pytest.fixture
+def glossary(tmp_path):
+    return Glossary(tmp_path / "glossary.json")
+
+
+@pytest.fixture
+def memory(tmp_path):
+    return TranslationMemory(tmp_path / "memory.sqlite3")
+
+
+# Glossary ---------------------------------------------------------------
+
+def test_seed_glossary_has_required_examples(glossary):
+    entries = {entry["en"]: entry for entry in glossary.entries()}
+    assert entries["fallback mode"]["de"] == "Rückfallmodus"
+    assert entries["fallback mode"]["ja"] == "フォールバックモード"
+    assert entries["brake pedal switch"]["de"] == "Bremspedalschalter"
+    assert all(entry["origin"] == "seed" for entry in entries.values())
+
+
+def test_longest_term_wins(glossary):
+    terms = glossary.required_terms("The brake pedal switch and the brake pedal are checked.", "en", "de")
+    assert [term.target for term in terms] == ["Bremspedalschalter", "Bremspedal"]
+    only_switch = glossary.required_terms("Read the brake pedal switch.", "en", "de")
+    assert [term.target for term in only_switch] == ["Bremspedalschalter"]
+
+
+def test_terms_match_plural_and_case(glossary):
+    assert glossary.required_terms("Both Warning Lamps shall flash.", "en", "fr")[0].target == "témoin d'alerte"
+
+
+def test_terms_for_reverse_direction(glossary):
+    terms = glossary.required_terms("ECUはフォールバックモードに移行しなければならない。", "ja", "en")
+    assert terms == [RequiredTerm("フォールバックモード", "fallback mode")]
+    german = glossary.required_terms("Das Steuergerät muss in den Rückfallmodus wechseln.", "de", "en")
+    assert {term.target for term in german} == {"fallback mode", "control unit"}
+
+
+def test_missing_terms_with_inflection(glossary):
+    terms = [RequiredTerm("brake pedal switch", "Bremspedalschalter"), RequiredTerm("fallback mode", "Rückfallmodus")]
+    text = "Wenn das Signal des Bremspedalschalters ungültig ist, muss die ECU in den Notlauf wechseln."
+    assert Glossary.missing_terms(terms, text, "de") == [terms[1]]
+    assert term_present("フォールバックモード", "ECUはフォールバックモードに移行する。", "ja")
+    assert not term_present("Bremspedal", "Pedal", "de")
+
+
+def test_local_edits_override_and_delete(glossary):
+    glossary.save_entry({"en": "Fallback Mode", "de": "Ersatzbetrieb"})
+    entry = next(e for e in glossary.entries() if e["en"].lower() == "fallback mode")
+    assert entry["de"] == "Ersatzbetrieb" and entry["ja"] == "フォールバックモード" and entry["origin"] == "local"
+    glossary.delete_entry("fallback mode")
+    assert all(e["en"].lower() != "fallback mode" for e in glossary.entries())
+    with pytest.raises(ValueError):
+        glossary.save_entry({"en": " "})
+
+
+def test_terminology_instruction():
+    assert terminology_instruction([]) == ""
+    text = terminology_instruction([RequiredTerm("fallback mode", "Rückfallmodus")])
+    assert '"fallback mode" → "Rückfallmodus"' in text
+
+
+# Translation memory -----------------------------------------------------
+
+def test_memory_exact_and_similar(memory):
+    assert memory.exact("en", "de", "anything") is None and memory.count() == 0
+    memory.add("en", "de", "The ECU shall  set DTC U0129.", "Die ECU muss DTC U0129 setzen.", "test")
+    hit = memory.exact("en", "de", "The ECU shall set DTC U0129.")
+    assert hit["target_text"] == "Die ECU muss DTC U0129 setzen." and hit["score"] == 1.0
+    assert memory.exact("en", "fr", "The ECU shall set DTC U0129.") is None
+    similar = memory.similar("en", "de", "The ECU shall set DTC U0130.")
+    assert similar and similar[0]["score"] > 0.9
+    assert memory.similar("en", "de", "Completely different text about seats.") == []
+    memory.add("en", "de", "The ECU shall set DTC U0129.", "Das Steuergerät muss DTC U0129 setzen.", "test")
+    assert memory.count() == 1 and memory.exact("en", "de", "The ECU shall set DTC U0129.")["target_text"].startswith("Das")
+    memory.delete(memory.entries()[0]["id"])
+    assert memory.count() == 0
+    with pytest.raises(ValueError):
+        memory.add("en", "de", " ", "x", "test")
+
+
+def test_memory_instruction():
+    assert memory_instruction([]) == ""
+    assert "Approved translation: B" in memory_instruction([{"source_text": "A", "target_text": "B"}])
+
+
+def test_guidance_is_scoped():
+    assert current_guidance() == Guidance()
+    guidance = Guidance(terms=(RequiredTerm("a", "b"),), feedback=("Lost 'more than'.",))
+    with use_guidance(guidance):
+        assert current_guidance() is guidance
+        assert "Lost 'more than'." in guidance.instruction()
+    assert current_guidance() == Guidance()
+
+
+# Model profiles and GPU placement --------------------------------------
+
+def test_profiles():
+    assert PROFILES["qwen"].slot_mode == "json" and PROFILES["qwen"].assistant_prefix == ""
+    assert PROFILES["qwen14b"].slot_mode == "inline"
+    assert PROFILES["qwen14b"].assistant_prefix == "<think>\n\n</think>\n\n"
+
+
+def test_auto_gpu_layers_leaves_reserve():
+    small, large = 2_889_512_000, 10_514_569_568
+    assert auto_gpu_layers(small, 36, 4096, reserve_mib=1200, free_mib=5500) == -1
+    partial = auto_gpu_layers(large, 40, 4096, reserve_mib=1200, free_mib=5500)
+    assert 0 < partial < 40
+    assert auto_gpu_layers(large, 40, 4096, reserve_mib=1200, free_mib=24000) == -1
+    assert auto_gpu_layers(large, 40, 4096, reserve_mib=1200, free_mib=1500) == 0
+    assert auto_gpu_layers(large, 40, 4096, reserve_mib=1200, free_mib=None) == 0
+
+
+def test_resolve_gpu_layers(tmp_path):
+    model = tmp_path / "model.gguf"
+    model.write_bytes(b"GGUF")
+    assert resolve_gpu_layers(-1, model, PROFILES["qwen"], 4096, 1200) == -1
+    assert resolve_gpu_layers("auto", model, PROFILES["qwen"], 4096, 1200, free_mib=5000) == -1
+    assert resolve_gpu_layers("auto", model, PROFILES["qwen"], 4096, 1200, free_mib=100) == 0
+
+
+def test_gpu_layer_settings_validation():
+    assert Settings(_env_file=None, qwen_gpu_layers="auto").qwen_gpu_layers == "auto"
+    assert Settings(_env_file=None, qwen14_gpu_layers=12).qwen14_gpu_layers == 12
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, qwen_gpu_layers=-2)
+
+
+def test_default_engine_prefers_installed_14b(tmp_path):
+    settings = Settings(_env_file=None, qwen14_model_dir=tmp_path)
+    translator = PrototypeTranslator(settings)
+    assert translator.default_engine() == "qwen"
+    for name in ("model.gguf", "model_manifest.json"):
+        (tmp_path / name).write_text("x")
+    assert translator.default_engine() == "qwen14b"
+    state = translator.availability()
+    assert state["engine"] == "qwen14b" and {e["engine"] for e in state["engines"]} == {"qwen", "qwen14b"}
+    assert PrototypeTranslator(Settings(_env_file=None, qwen14_model_dir=tmp_path, default_engine="qwen")).default_engine() == "qwen"
+
+
+# Inline slots -----------------------------------------------------------
+
+def test_inline_to_parts_round_trip():
+    plan = split_source("Within __IAST_P0001__, send __IAST_P0002__.")
+    raw = inline_to_parts("在[S1]内发送[S2]。\n")
+    assert json.loads(raw)["parts"] == [{"t": "在"}, {"s": "S1"}, {"t": "内发送"}, {"s": "S2"}, {"t": "。"}]
+    result = parse_ordered(raw, plan, ("10 ms", "0x01"))
+    assert result.parts == ("在", 1, "内发送", 2, "。")
+
+
+def test_inline_adjacent_and_missing_slots():
+    plan = split_source("Set __IAST_P0001__ __IAST_P0002__ now.")
+    assert parse_ordered(inline_to_parts("Setze [S2][S1] jetzt."), plan, ("A_SIG", "B_SIG")).parts == ("Setze ", 2, "", 1, " jetzt.")
+    with pytest.raises(StructuredOutputError):
+        parse_ordered(inline_to_parts("Setze [S1] jetzt."), plan, ("A_SIG", "B_SIG"))
+    with pytest.raises(StructuredOutputError):
+        parse_ordered(inline_to_parts("Setze [S1] [S1] [S2]."), plan, ("A_SIG", "B_SIG"))
+
+
+# Meaning check ----------------------------------------------------------
+
+def test_parse_verdict():
+    assert parse_verdict('{"verdict":"same","issues":["x"]}') == {"verdict": "same", "issues": []}
+    assert parse_verdict('{"verdict":"different","issues":["Lost negation."]}')["issues"] == ["Lost negation."]
+    with pytest.raises(ValueError):
+        parse_verdict('{"verdict":"maybe","issues":[]}')
+
+
+def test_summary_text():
+    assert summary({"verdict": "same", "issues": []}).startswith("Meaning check passed")
+    assert summary({"verdict": "different", "issues": ["Lost 'not'."]}) == "Possible meaning difference: Lost 'not'."
+
+
+def test_judge_grammar_compiles():
+    llama_cpp = pytest.importorskip("llama_cpp")
+    assert llama_cpp.LlamaGrammar.from_string(JUDGE_GRAMMAR, verbose=False)
+
+
+class FakeRuntime:
+    def __init__(self, content):
+        self.content = content
+        self.calls = []
+
+    def create_chat_completion(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"choices": [{"finish_reason": "stop", "message": {"content": self.content}}]}
+
+
+class FakeEngine:
+    def __init__(self, content):
+        from threading import Lock
+        from types import SimpleNamespace
+        self._lock = Lock()
+        self._runtime = FakeRuntime(content)
+        self.decoding = SimpleNamespace(seed=42)
+
+
+def test_check_meaning(monkeypatch):
+    import app.validation.meaning as meaning
+    monkeypatch.setattr(meaning, "judge", lambda engine, original, back, language: parse_verdict(engine._runtime.content))
+    engine = FakeEngine('{"verdict":"different","issues":["The limit changed from more than to at least."]}')
+    result = check_meaning(lambda: "back text", engine, "original", "en")
+    assert result["verdict"] == "different" and result["back_translation"] == "back text"
+    assert "at least" in result["summary"]
+    failed = check_meaning(lambda: (_ for _ in ()).throw(RuntimeError("x")), engine, "original", "en")
+    assert failed["verdict"] == "unavailable" and failed["back_translation"] is None
+
+
+# Prototype translator integration --------------------------------------
+
+def test_translation_memory_short_circuits_model(tmp_path):
+    settings = Settings(_env_file=None, translation_memory_path=tmp_path / "m.sqlite3",
+                        glossary_path=tmp_path / "g.json")
+    translator = PrototypeTranslator(settings)
+    translator.memory.add("en", "de", "The ECU shall set DTC U0129.", "Die ECU muss DTC U0129 setzen.", "test")
+
+    def never(*args):
+        raise AssertionError("model must not load for an exact memory match")
+    translator._get_engine = never
+    unit = TranslationUnit(unit_id="u", source_text="The ECU shall set DTC U0129.", source_language="en",
+                           target_language="de", source_reference={"source_type": "text"})
+    result = translator.translate(unit, ())
+    assert result["origin"] == "translation_memory" and result["translated_text"] == "Die ECU muss DTC U0129 setzen."
+    with pytest.raises(AssertionError):
+        translator.translate(unit, (), use_memory=False)
+
+
+def test_glossary_and_memory_api(api_client):
+    response = api_client.get("/api/v1/glossary")
+    assert response.status_code == 200 and len(response.json()["terms"]) >= 40
+    saved = api_client.put("/api/v1/glossary", json={"en": "wake-up line", "de": "Weckleitung", "zh-Hans": "唤醒线"})
+    assert saved.status_code == 200 and saved.json()["zh-Hans"] == "唤醒线"
+    assert any(t["en"] == "wake-up line" for t in api_client.get("/api/v1/glossary").json()["terms"])
+    assert api_client.delete("/api/v1/glossary", params={"en": "wake-up line"}).status_code == 204
+    added = api_client.post("/api/v1/memory", json={"source_language": "en", "target_language": "de",
+                                                    "source_text": "A.", "target_text": "B."})
+    assert added.status_code == 201 and added.json()["count"] >= 1
+    assert api_client.post("/api/v1/memory", json={"source_language": "de", "target_language": "ja",
+                                                   "source_text": "A.", "target_text": "B."}).status_code == 422
+    entries = api_client.get("/api/v1/memory").json()["entries"]
+    assert api_client.delete(f"/api/v1/memory/{entries[0]['id']}").status_code == 204
+
+
+def test_engines_endpoint_lists_models(api_client):
+    data = api_client.get("/api/v1/engines").json()
+    assert {e["engine"] for e in data["engines"]} == {"qwen", "qwen14b"}
+
+
+def test_prohibitions_count_as_obligations():
+    from app.translation.language_quality import modality_problem
+    source = "The parking brake shall not be released."
+    assert modality_problem(source, "Die Feststellbremse darf nicht gelöst werden.", "en", "de") is None
+    assert modality_problem(source, "パーキングブレーキを解除してはならない。", "en", "ja") is None
+    assert modality_problem(source, "驻车制动不得释放。", "en", "zh-Hans") is None
+    assert modality_problem(source, "주차 브레이크를 해제해서는 안 된다.", "en", "ko") is None
+    assert modality_problem(source, "Die Feststellbremse wird gelöst.", "en", "de") == "MODALITY_WEAKENED"

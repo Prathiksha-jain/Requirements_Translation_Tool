@@ -168,7 +168,7 @@ def test_pdf_shared_service_no_outer_retry(pdf_client, engine, boundary, monkeyp
     client, manager, _ = pdf_client
     from app.web.prototype import PrototypeTranslator
     translator = PrototypeTranslator(manager.settings)
-    monkeypatch.setattr(translator, '_get_engine', lambda: engine)
+    monkeypatch.setattr(translator, '_get_engine', lambda *args: engine)
     manager.translator = translator
     boundary.output = VALID_LITERAL if valid else 'SIG_ALPHA'
     jid = upload(client, pdf_bytes((SOURCE + ' changes.',))).json()['job_id']

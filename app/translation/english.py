@@ -15,6 +15,7 @@ from app.protection.exceptions import ProtectionError, PlaceholderIntegrityError
 from app.translation.qwen import QwenTranslationEngine, validate_output
 from app.translation.qwen import WRAPPER as OUTPUT_WRAPPER, REASONING as OUTPUT_REASONING
 from app.translation.qwen_prompt import CHAT_TEMPLATE
+from app.translation.guidance import current_guidance
 from app.translation.english_quality import EnglishSurfaceQualityError, validate_english_surface
 from app.translation.structured.ordered import validate_text
 from app.translation.structured.slots import StructuredOutputError
@@ -51,7 +52,9 @@ def validate_english(text: str, request: TranslationRequest, finish_reason: str)
 
 
 def english_instructions(request: TranslationRequest, protected_source: str) -> str:
-    return SYSTEM.format(source_language=language_display_name(request.unit.source_language))
+    system = SYSTEM.format(source_language=language_display_name(request.unit.source_language))
+    guidance = current_guidance().instruction()
+    return system + "\n" + guidance if guidance else system
 
 
 def reference_id(token: str) -> str:
@@ -172,7 +175,8 @@ def translate_english(engine: QwenTranslationEngine, request: TranslationRequest
                          for value in request.protected_values)
         budget = max(96, 3 * prose_count + copy_count + 32)
         for attempt in range(2):
-            tokens = engine._runtime.tokenize(prompt.encode(), add_bos=False, special=True)
+            tokens = engine._runtime.tokenize((prompt + getattr(engine, "assistant_prefix", "")).encode(),
+                                              add_bos=False, special=True)
             if budget > min(1024, engine.decoding.max_tokens) or len(tokens) + budget > engine.decoding.context_size:
                 raise InputTooLongError("Complete English requirement exceeds local output/context budget.")
             started = perf_counter()

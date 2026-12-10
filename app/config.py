@@ -2,7 +2,7 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -31,7 +31,17 @@ class Settings(BaseSettings):
     # This baseline machine has four physical cores, verified during preparation.
     qwen_threads: int = Field(default=4, gt=0)
     qwen_batch_size: int = Field(default=512, ge=32, le=4096)
-    qwen_gpu_layers: int = Field(default=0, ge=-1)
+    # Number of model layers on the GPU: 0 = CPU only, -1 = all, "auto" = as many
+    # as fit while leaving gpu_reserve_mib free for other programs on the GPU.
+    qwen_gpu_layers: int | Literal["auto"] = 0
+    qwen14_model_dir: Path = PROJECT_ROOT / "local_models" / "qwen3-14b-q5-k-m"
+    qwen14_gpu_layers: int | Literal["auto"] = "auto"
+    gpu_reserve_mib: int = Field(default=1200, ge=0)
+    # "auto" picks the best installed model (14B when present, else 4B).
+    default_engine: Literal["auto", "qwen", "qwen14b"] = "auto"
+    glossary_path: Path = PROJECT_ROOT / "data" / "glossary" / "user_glossary.json"
+    translation_memory_path: Path = PROJECT_ROOT / "data" / "translation_memory" / "memory.sqlite3"
+    use_translation_memory: bool = True
     pdf_work_dir: Path = PROJECT_ROOT / 'local_data' / 'pdf_jobs'
     pdf_max_upload_mb: int = Field(default=20, ge=1, le=100)
     pdf_max_pages: int = Field(default=100, ge=1)
@@ -46,6 +56,14 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+
+    @field_validator("qwen_gpu_layers", "qwen14_gpu_layers")
+    @classmethod
+    def valid_gpu_layers(cls, value: int | str) -> int | str:
+        if isinstance(value, int) and value < -1:
+            raise ValueError("GPU layers must be -1, 0, a positive number or 'auto'.")
+        return value
 
 
 @lru_cache

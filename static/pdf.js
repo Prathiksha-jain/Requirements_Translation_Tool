@@ -98,7 +98,7 @@
         row.revision = unit.revision;
         row.status.textContent = unit.approved && unit.translation_status === 'failed'
           ? 'APPROVED — human translation saved after the model attempt failed.'
-          : unit.status.toUpperCase() + ((unit.quality_warnings || []).length ? ' · CHECK: ' + unit.quality_warnings.join(' ') : '') + (unit.reused_translation ? (unit.approved ? ' · Reused identical text.' : ' · Reused identical text; review still required.') : '') + (unit.translation_error ? ` · Model: ${unit.translation_error}` : '');
+          : unit.status.toUpperCase() + ((unit.quality_warnings || []).length ? ' · CHECK: ' + unit.quality_warnings.join(' ') : '') + (unit.reused_translation ? (unit.approved ? ' · Reused identical text.' : ' · Reused identical text; review still required.') : '') + (unit.translation_origin === 'translation_memory' ? ' · Approved translation reused from translation memory.' : '') + (unit.meaning_verdict === 'same' ? ' · Meaning check passed.' : '') + (unit.back_translation && unit.meaning_verdict !== 'same' ? ` · Back-translation: ${unit.back_translation}` : '') + (unit.translation_error ? ` · Model: ${unit.translation_error}` : '');
       }
     }
     controls();
@@ -143,7 +143,7 @@
       const file = get('pdf-file').files[0];
       if (!file) throw new Error('Select a PDF file.');
       get('pdf-progress').textContent = 'Uploading and extracting PDF locally…';
-      const form = new FormData(); form.append('file',file); form.append('source_language',get('pdf-source').value); form.append('target_language',get('pdf-target').value);
+      const form = new FormData(); form.append('file',file); form.append('source_language',get('pdf-source').value); form.append('target_language',get('pdf-target').value); if (get('pdf-engine')?.value) form.append('engine',get('pdf-engine').value); if (get('pdf-meaning')?.checked) form.append('meaning_check','true');
       const result = await api(base,{method:'POST',body:form});
       remember(result.job_id); fields.clear(); dirty.clear(); get('pdf-units').replaceChildren();
       await poll();

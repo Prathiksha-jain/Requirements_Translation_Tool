@@ -32,6 +32,15 @@ def prohibit_network(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket, "create_connection", blocked)
 
 
+@pytest.fixture(autouse=True)
+def isolate_local_data(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Tests never read or write the real glossary, translation memory or 14B model."""
+    root = tmp_path_factory.mktemp("local-data")
+    monkeypatch.setenv("GLOSSARY_PATH", str(root / "glossary.json"))
+    monkeypatch.setenv("TRANSLATION_MEMORY_PATH", str(root / "memory.sqlite3"))
+    monkeypatch.setenv("QWEN14_MODEL_DIR", str(root / "no-14b-model"))
+
+
 @pytest.fixture
 def payload() -> dict[str, Any]:
     return {
