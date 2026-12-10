@@ -224,4 +224,9 @@ def export_layout_pdf(source_path: Path, job: PdfJob) -> tuple[bytes, list[str]]
                         warnings.append(warning)
             title = job.filename[:-4] + ' — ' + language_display_name(job.target_language) + ' translation'
             document.set_metadata({'title': title, 'producer': 'IAST Requirements Translator (local)'})
+            # Fallback CJK fonts are ~20 MB; embed only the glyphs actually used.
+            try:
+                document.subset_fonts()
+            except Exception:  # Subsetting is a size optimisation only.
+                warnings.append('Fonts could not be reduced; the PDF is larger than usual.')
             return document.tobytes(garbage=3, deflate=True), warnings

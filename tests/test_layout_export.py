@@ -80,6 +80,7 @@ def test_layout_export_keeps_page_and_replaces_text(tmp_path, target):
     job = job_for(source, target)
     data, warnings = export_layout_pdf(source, job)
     assert data.startswith(b'%PDF-') and warnings == []
+    assert len(data) < 1_000_000  # Fallback CJK font is subset, not embedded whole.
     with pymupdf.open(source) as original, pymupdf.open(stream=data, filetype='pdf') as output:
         assert len(output) == len(original)
         page, before = output[0], original[0]
