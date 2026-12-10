@@ -32,16 +32,18 @@
     get('pdf-delete').hidden = !currentJob || !!active;
     get('pdf-download').hidden = !currentJob || !['ready','exported'].includes(currentJob.status) || dirty.size > 0;
     get('pdf-download').setAttribute('aria-disabled',String(busy));
+    get('pdf-layout-label').hidden = get('pdf-download').hidden;
   }
   function show(job) {
-    if (!currentJob || currentJob.job_id !== job.job_id) get('pdf-source').value = job.source_language;
+    if (!currentJob || currentJob.job_id !== job.job_id) { get('pdf-source').value = job.source_language; get('pdf-target').value = job.target_language || 'en'; }
+    const targetName = get('pdf-target').querySelector(`option[value="${job.target_language || 'en'}"]`)?.textContent || 'translated';
     currentJob = job;
-    get('pdf-review-title').textContent = `Review English translations — ${job.filename}`;
+    get('pdf-review-title').textContent = `Review ${targetName} translations — ${job.filename}`;
     get('pdf-progress').textContent = job.status === 'translating'
       ? `Extracted ${job.total_units} units. Translating ${job.current_unit || ''}: ${job.completed} / ${job.total_units} attempted. ${job.completed === 0 ? 'The local model may be loading.' : ''}`
-      : ({queued:`Extracted ${job.total_units} units. Queued for local translation…`,review_required:'Translation attempts complete — review required.',ready:'All units approved — ready to generate the English PDF.',exported:'English PDF generated — available to download.',failed:job.error || 'PDF processing failed.'}[job.status]);
+      : ({queued:`Extracted ${job.total_units} units. Queued for local translation…`,review_required:'Translation attempts complete — review required.',ready:`All units approved — ready to generate the ${targetName} PDF.`,exported:`${targetName} PDF generated (${job.output_layout === 'reflow' ? 'plain text' : 'original layout'}) — available to download.${(job.export_warnings || []).length ? ' Layout notes: ' + job.export_warnings.join(' ') : ''}`,failed:job.error || 'PDF processing failed.'}[job.status]);
     get('pdf-review').hidden = !['translating','review_required','ready','exported'].includes(job.status);
-    get('pdf-review-summary').textContent = `${job.approved_units} / ${job.review_units ?? job.total_units} prose units approved. ${job.passthrough_units || 0} structural items preserved. Model results: ${job.translated_units} translated, ${job.failed_units} failed. ${job.reused_units || 0} repeated items reused without another model call. Empty failed units can be retried or completed manually.`;
+    get('pdf-review-summary').textContent = `${job.approved_units} / ${job.review_units ?? job.total_units} prose units approved. ${job.passthrough_units || 0} structural items preserved. Model results: ${job.translated_units} translated, ${job.failed_units} failed. ${job.reused_units || 0} repeated items reused without another model call. ${job.warning_units || 0} units have quality warnings to check. Empty failed units can be retried or completed manually.`;
     const mount = article => {
       const container = get('pdf-units');
       const order = job.units.map(unit => unit.unit_id);
@@ -64,7 +66,7 @@
           }
           continue;
         }
-        const label = document.createElement('label'); label.textContent = 'Current English translation';
+        const label = document.createElement('label'); label.textContent = `Current ${targetName} translation`;
         const input = document.createElement('textarea'); input.id = `review-${unit.unit_id}`; input.rows = 4; label.htmlFor = input.id;
         const status = document.createElement('p'); status.setAttribute('role','status');
         const actions = document.createElement('div'); actions.className = 'actions';
@@ -96,7 +98,7 @@
         row.revision = unit.revision;
         row.status.textContent = unit.approved && unit.translation_status === 'failed'
           ? 'APPROVED — human translation saved after the model attempt failed.'
-          : unit.status.toUpperCase() + (unit.reused_translation ? (unit.approved ? ' · Reused identical text.' : ' · Reused identical text; review still required.') : '') + (unit.translation_error ? ` · Model: ${unit.translation_error}` : '');
+          : unit.status.toUpperCase() + ((unit.quality_warnings || []).length ? ' · CHECK: ' + unit.quality_warnings.join(' ') : '') + (unit.reused_translation ? (unit.approved ? ' · Reused identical text.' : ' · Reused identical text; review still required.') : '') + (unit.translation_error ? ` · Model: ${unit.translation_error}` : '');
       }
     }
     controls();
@@ -141,7 +143,7 @@
       const file = get('pdf-file').files[0];
       if (!file) throw new Error('Select a PDF file.');
       get('pdf-progress').textContent = 'Uploading and extracting PDF locally…';
-      const form = new FormData(); form.append('file',file); form.append('source_language',get('pdf-source').value);
+      const form = new FormData(); form.append('file',file); form.append('source_language',get('pdf-source').value); form.append('target_language',get('pdf-target').value);
       const result = await api(base,{method:'POST',body:form});
       remember(result.job_id); fields.clear(); dirty.clear(); get('pdf-units').replaceChildren();
       await poll();
@@ -151,15 +153,15 @@
     event.preventDefault();
     action(async () => {
       if (dirty.size) throw new Error('Save and approve your edits before exporting.');
-      get('pdf-progress').textContent = 'Generating PDF from saved approved English text…';
-      const generated = await api(`${base}/${jobId}/export`,{method:'POST'}); show(generated.job);
+      get('pdf-progress').textContent = 'Generating the translated PDF from saved approved text…';
+      const generated = await api(`${base}/${jobId}/export?layout=${encodeURIComponent(get('pdf-layout').value)}`,{method:'POST'}); show(generated.job);
       const response = await fetch(generated.download_url,{cache:'no-store'});
       if(!response.ok) { const data = await response.json(); throw new Error(data.detail || 'PDF download failed.'); }
       const url = URL.createObjectURL(await response.blob());
       const name = response.headers.get('Content-Disposition')?.split("filename*=UTF-8''")[1];
-      const link = document.createElement('a'); link.href = url; link.download = name ? decodeURIComponent(name) : 'translated_en.pdf';
+      const link = document.createElement('a'); link.href = url; link.download = name ? decodeURIComponent(name) : 'translated.pdf';
       document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url),60000);
-      get('pdf-progress').textContent = 'Approved English PDF download started.';
+      get('pdf-progress').textContent = 'Translated PDF download started.' + ((currentJob.export_warnings || []).length ? ' Layout notes: ' + currentJob.export_warnings.join(' ') : '');
     });
   };
   get('pdf-delete').onclick = () => action(async () => {

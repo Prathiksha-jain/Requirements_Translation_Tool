@@ -52,12 +52,12 @@ def test_four_unit_rescue_exact_saved_content_and_restart(pdf_client):
         assert len(result.content) > 100 and result.content.startswith(b'%PDF-')
         assert result.headers['content-disposition'].endswith('_translated_en.pdf')
         with pymupdf.open(stream=result.content,filetype='pdf') as doc:
-            text = ''.join(page.get_text() for page in doc)
+            text = ' '.join(' '.join(page.get_text(flags=0).split()) for page in doc)
             assert 'Reviewer final correction B' in text and manual in text
             assert machine_b not in text and 'Reviewer exact correction B' not in text
             assert text.index('First independent') < text.index('Reviewer final') < text.index(manual) < text.index('Fourth independent')
     assert (manager.store.folder(jid)/'state.json').is_file()
-    assert (manager.store.folder(jid)/'translated_en.pdf').is_file()
+    assert (manager.store.folder(jid)/'translated.pdf').is_file()
 
 
 def test_failed_approval_keeps_exact_saved_draft(pdf_client):

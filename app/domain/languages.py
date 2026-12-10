@@ -20,5 +20,6 @@ def require_supported_pair(
     if not is_supported_pair(source_language, target_language):
         raise UnsupportedLanguagePairError(
             "Unsupported language pair. V1 requires English paired with a "
-            "different supported language (ja, zh-Hans, zh-Hant, hi, es)."
+            "different supported language ("
+            + ", ".join(language.value for language in Language if language != Language.ENGLISH) + ")."
         )

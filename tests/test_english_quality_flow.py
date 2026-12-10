@@ -228,7 +228,7 @@ def test_pdf_uses_same_quality_gate_without_outer_retry(pdf_client, engine, boun
 
 
 def test_non_english_keeps_structured_sampling_and_single_call(engine, boundary):
-    TranslationService(engine).translate(unit('The indicator operates.', 'en', 'es'))
+    TranslationService(engine).translate(unit('The indicator operates.', 'en', 'ja'))
     calls = boundary.instances[-1].calls
     assert len(calls) == 1
     call = calls[0]

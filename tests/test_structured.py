@@ -41,7 +41,7 @@ def engine(artifacts,boundary,monkeypatch):
     def completion(runtime,**kwargs):
         runtime.calls.append(kwargs)
         count=kwargs['grammar'].splitlines()[0].count('slot')
-        values={'parts':[{'t':(' translated ' if i==0 else '')} if i%2==0 else {'s':f'S{(i+1)//2}'} for i in range(2*count+1)]}
+        values={'parts':[{'t':('翻訳された要件を満たさなければならない ' if i==0 else '')} if i%2==0 else {'s':f'S{(i+1)//2}'} for i in range(2*count+1)]}
         return {"choices":[{"message":{"content":json.dumps(values)},"finish_reason":"stop"}]}
     monkeypatch.setattr(boundary,"create_chat_completion",completion,raising=False)
     return StructuredQwenEngine(artifacts)

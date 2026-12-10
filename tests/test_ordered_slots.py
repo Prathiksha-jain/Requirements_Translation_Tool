@@ -109,13 +109,18 @@ def test_namespace_collision():
     with pytest.raises(StructuredOutputError):abstract_source(split_source('Literal [S1]'))
 
 
-def test_one_inference_per_unit_no_values_in_prompt(engine,boundary):
+def test_one_inference_per_unit_values_only_in_typed_legend(engine,boundary):
     result=TranslationService(engine).translate(unit('ECU_MAIN shall respond within 500 ms.'))
     calls=boundary.instances[-1].calls
     assert len(calls)==1
-    prompt=json.dumps(calls[0]['messages'])
-    assert 'ECU_MAIN' not in prompt and '500 ms' not in prompt
-    assert '[S1]' in prompt and '[S2]' in prompt
+    system,user=(message['content'] for message in calls[0]['messages'])
+    assert 'ECU_MAIN' not in system and '500 ms' not in system
+    legend,source=user.split('Translate to Japanese:\n')
+    # Values are typed read-only reference; the text to translate keeps slots.
+    assert '[S1] = "ECU_MAIN": an identifier' in legend
+    assert '[S2] = "500 ms": a duration that already includes its unit' in legend
+    assert source=='[S1] shall respond within [S2].'
+    assert 'しなければならない' in system
     assert '500 ms' in result.translated_text
     assert calls[0]['max_tokens']==108
     assert boundary.instances[-1].options['n_batch']==512
@@ -141,4 +146,4 @@ def test_web_engine_reused_and_timing(engine,monkeypatch):
     assert len(loads)==1 and loads[0]['decoding'].batch_size==256
     assert second['model_load_seconds']==0
     assert second['request_seconds']>=second['inference_seconds']>=0
-    assert first['prompt_version']=='qwen_ordered_slots_v2'
+    assert first['prompt_version']=='qwen_ordered_slots_v3'

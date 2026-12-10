@@ -18,9 +18,12 @@ from app.documents.state import PdfJob, PdfUnit
 from app.documents.unitization import document_units
 from app.documents.store import PdfJobStore
 from app.web.prototype import PrototypeTranslator
+from app.translation.framing import split_frame
+from app.translation.language_quality import review_warnings
 
 logger = logging.getLogger(__name__)
 ACTIVE = ('queued', 'translating')
+OUTPUT_FILES = ('translated.pdf', 'translated_en.pdf')
 RETRYABLE = (EngineOutputError, PlaceholderIntegrityError, StructuredOutputError)
 
 
@@ -56,7 +59,7 @@ class PdfJobManager:
         for unit in job.units:
             if unit.translation_status in ('pending', 'translating'):
                 unit.translation_status = 'failed'
-                unit.translation_error = 'Processing was interrupted. Enter an English translation for review.'
+                unit.translation_error = 'Processing was interrupted. Enter a translation for review.'
         job.current_unit = None
         job.status = 'review_required' if job.units else 'failed'
         if not job.units:
@@ -93,8 +96,9 @@ class PdfJobManager:
             self._janitor.join(timeout=2)
         # Persisted reviews and source artifacts survive restart until retention expiry.
 
-    def create(self, filename: str, source: Language, content: bytes) -> str:
-        require_supported_pair(source, Language.ENGLISH)
+    def create(self, filename: str, source: Language, content: bytes,
+               target: Language = Language.ENGLISH) -> str:
+        require_supported_pair(source, target)
         filename = safe_filename(filename)
         if not content:
             raise DocumentError('The uploaded PDF is empty.')
@@ -116,7 +120,7 @@ class PdfJobManager:
                 max_pages=self.settings.pdf_max_pages, max_units=self.settings.pdf_max_units,
                 max_characters=self.settings.pdf_max_characters)
             job = PdfJob(job_id=job_id, filename=filename, source_language=source.value,
-                units=document_units(blocks))
+                target_language=Language(target), units=document_units(blocks))
             with self.store.lock:
                 self.store.save(job)
                 self._executor.submit(self._run, job_id)
@@ -129,22 +133,25 @@ class PdfJobManager:
     @staticmethod
     def _message(exc: Exception) -> str:
         if isinstance(exc, InputTooLongError):
-            return 'This block exceeds the local model limit. Enter English text manually.'
+            return 'This block exceeds the local model limit. Enter the translation manually.'
         if isinstance(exc, (ModelNotInstalledError, ModelIntegrityError)):
             return 'The local model is unavailable or could not be verified. Human translation is available.'
         if isinstance(exc, RETRYABLE):
             return 'Model output failed safety validation. Human review is required.'
-        return 'Local translation failed. Enter an English translation for review.'
+        return 'Local translation failed. Enter a translation for review.'
 
     def _translate(self, job: PdfJob, item: PdfUnit) -> str:
-        unit = TranslationUnit(unit_id=item.unit_id, source_text=item.original_text,
-            source_language=job.source_language, target_language='en', source_reference={
+        # A leading requirement ID, section number or bullet is kept verbatim
+        # and outside the model input, so it cannot move inside the sentence.
+        prefix, body = split_frame(item.original_text)
+        unit = TranslationUnit(unit_id=item.unit_id, source_text=body,
+            source_language=job.source_language, target_language=job.target_language, source_reference={
                 'source_type': 'pdf_block', 'document_id': job.job_id,
                 'location': f'{job.filename}: page {item.page}, block {item.order}'})
         text = self.translator.translate(unit, ())['translated_text']
         if not isinstance(text, str) or not text.strip():
             raise EngineOutputError('OUTPUT_CONTRACT', '')
-        return text
+        return prefix + text
 
     def _run(self, job_id: str, selected_ids: tuple[str, ...] | None = None) -> None:
         # This cache lives only for this job/worker invocation. The model,
@@ -201,6 +208,7 @@ class PdfJobManager:
                         item.machine_translation = item.current_translation = text
                         item.translation_status = 'translated'
                         item.translation_error = None
+                        item.quality_warnings = self._warnings(job, item.original_text, text)
                     else:
                         item.translation_status = 'failed'
                         item.translation_error = self._message(failure)
@@ -220,6 +228,14 @@ class PdfJobManager:
                 self.store.save(job)
 
     @staticmethod
+    def _warnings(job: PdfJob, source: str, text: str) -> list[str]:
+        try:
+            return review_warnings(source, text, str(job.source_language), str(job.target_language))
+        except Exception:  # Advisory only; never block saving a translation.
+            logger.warning('Review warning check failed: job=%s', job.job_id)
+            return []
+
+    @staticmethod
     def _unit(job: PdfJob, unit_id: str) -> PdfUnit:
         for unit in job.units:
             if unit.unit_id == unit_id:
@@ -237,10 +253,15 @@ class PdfJobManager:
             raise ReviewConflict('This unit changed in another request. Reload the review before saving or approving.')
 
     def _invalidate(self, job: PdfJob) -> None:
-        job.output_pdf_path = None
+        job.output_pdf_path = job.output_layout = None
+        job.export_warnings = []
         job.status = 'ready' if job.units and all(u.approved or u.kind == 'passthrough' for u in job.units) else 'review_required'
         self.store.save(job)  # Revoke the download before removing stale bytes.
-        self.store.path(job.job_id, 'translated_en.pdf').unlink(missing_ok=True)
+        self._remove_outputs(job.job_id)
+
+    def _remove_outputs(self, job_id: str) -> None:
+        for name in OUTPUT_FILES:
+            self.store.path(job_id, name).unlink(missing_ok=True)
 
     def snapshot(self, job_id: str) -> dict:
         with self.store.lock:
@@ -277,6 +298,7 @@ class PdfJobManager:
                 unchanged = old is not None and all(
                     getattr(old, field) == getattr(fresh, field) for field in identity_fields)
                 if unchanged and old.translation_status in ('translated', 'passthrough'):
+                    old.layout = fresh.layout  # Positions improve with the extractor.
                     units.append(old)
                     continue
                 if old is not None:
@@ -288,6 +310,7 @@ class PdfJobManager:
 
             job.units = units
             job.current_unit, job.error, job.output_pdf_path = None, None, None
+            job.output_layout, job.export_warnings = None, []
             job.status = ('queued' if selected else
                 'review_required' if any(unit.kind == 'prose' for unit in units) else 'ready')
             self.store.save(job)
@@ -295,7 +318,7 @@ class PdfJobManager:
                 # Revoke stale downloads before workers begin. A queue failure
                 # leaves corrected source visible, successful results intact,
                 # and pending work explicitly failed rather than stranded.
-                self.store.path(job_id, 'translated_en.pdf').unlink(missing_ok=True)
+                self._remove_outputs(job_id)
                 if selected:
                     self._executor.submit(self._run, job_id, tuple(selected))
             except Exception as exc:
@@ -325,6 +348,7 @@ class PdfJobManager:
             item.translation_status = 'pending'
             item.translation_error = None
             item.machine_translation = None
+            item.quality_warnings = []
             item.edited = item.reused_translation = False
             item.revision += 1
             job.status, job.current_unit, job.error = 'queued', None, None
@@ -351,6 +375,7 @@ class PdfJobManager:
             # Save exact reviewer content, including unfinished/empty drafts. Safety
             # validation is an approval gate; rejection must never lose a saved edit.
             item.current_translation = text
+            item.quality_warnings = self._warnings(job, item.original_text, text) if text.strip() else []
             item.edited, item.approved = True, False
             item.revision += 1
             self._invalidate(job)
@@ -387,19 +412,39 @@ class PdfJobManager:
                 raise DocumentError('Structural content must remain unchanged.')
             validate_review(item.original_text, item.current_translation, approve=True)
 
-    def export(self, job_id: str) -> dict:
+    def export(self, job_id: str, layout: str = 'original') -> dict:
+        """Generate the translated PDF.
+
+        ``original`` rebuilds every source page with translated text in place
+        (tables, images and drawings kept). ``reflow`` writes a plain,
+        accessible text document. A job without saved positions (created by an
+        older version) falls back to ``reflow`` and says so.
+        """
+        from app.exporters.layout import export_layout_pdf
         from app.exporters.pdf import export_pdf
+        if layout not in ('original', 'reflow'):
+            raise DocumentError('Choose the original layout or the reflowed text export.')
         with self.store.lock:
             job = self.store.load(job_id)
             self._exportable(job)
             temporary = self.store.path(job_id, 'output.tmp')
+            warnings: list[str] = []
             try:
-                content = export_pdf(job.public())
+                if layout == 'original' and not any(u.layout for u in job.units if u.kind == 'prose'):
+                    layout = 'reflow'
+                    warnings.append('This job has no saved page positions; the reflowed text export was used. Upload the PDF again to get the original layout.')
+                if layout == 'original':
+                    content, layout_warnings = export_layout_pdf(self.store.path(job_id, 'source.pdf'), job)
+                    warnings.extend(layout_warnings)
+                else:
+                    content = export_pdf(job.public())
                 if not content.startswith(b'%PDF-'):
                     raise ValueError('Invalid generated PDF')
                 temporary.write_bytes(content)
-                temporary.replace(self.store.path(job_id, 'translated_en.pdf'))
-                job.output_pdf_path, job.status = 'translated_en.pdf', 'exported'
+                self._remove_outputs(job_id)
+                temporary.replace(self.store.path(job_id, 'translated.pdf'))
+                job.output_pdf_path, job.status = 'translated.pdf', 'exported'
+                job.output_layout, job.export_warnings = layout, warnings[:200]
                 self.store.save(job)
                 return self.store.load(job_id).public()
             except Exception as exc:
@@ -412,13 +457,15 @@ class PdfJobManager:
         with self.store.lock:
             job = self.store.load(job_id)
             self._exportable(job)
-            path = self.store.path(job_id, 'translated_en.pdf')
-            if job.output_pdf_path is None or not path.is_file() or path.stat().st_size == 0:
-                raise DocumentError('Generated PDF is missing. Generate the English PDF again.')
+            if job.output_pdf_path is None:
+                raise DocumentError('Generated PDF is missing. Generate the translated PDF again.')
+            path = self.store.path(job_id, job.output_pdf_path)
+            if not path.is_file() or path.stat().st_size == 0:
+                raise DocumentError('Generated PDF is missing. Generate the translated PDF again.')
             content = path.read_bytes()
             if not content.startswith(b'%PDF-'):
                 raise DocumentError('Generated PDF is invalid. Generate it again.')
-            return safe_filename(job.filename)[:-4] + '_translated_en.pdf', content
+            return f'{safe_filename(job.filename)[:-4]}_translated_{job.target_language}.pdf', content
 
     def delete(self, job_id: str) -> None:
         with self.store.lock:

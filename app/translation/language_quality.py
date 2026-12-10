@@ -1,0 +1,363 @@
+"""Deterministic target-language and automotive-semantics checks.
+
+These checks never edit model text. They detect observable failures that a
+literal-integrity check cannot see:
+
+* copied source text returned as the "translation";
+* prose in the wrong script or (for Latin-script pairs) the wrong language;
+* a unit word repeated after a protected value that already carries its unit
+  (for example ``200 ms秒``);
+* a comparison word repeated beside a protected comparison that already carries
+  its operator (for example ``≥ 50 km/h以上``);
+* lost obligation (``shall``/``must``) between source and translation.
+
+Hard failures are returned as codes for a retry/reject decision; modality loss
+is reported as a review warning because legitimate phrasings vary by language.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+from app.protection.patterns import CANONICAL_PLACEHOLDER, NUMBER_UNIT
+from app.protection.protector import EngineeringTokenProtector
+from app.protection.exceptions import ProtectionError
+
+LATIN_LANGUAGES = frozenset(("en", "es", "de", "fr", "it", "pt"))
+
+# ---------------------------------------------------------------- scripts
+
+def _script(char: str) -> str | None:
+    if not unicodedata.category(char).startswith("L"):
+        return None
+    code = ord(char)
+    if 0x3040 <= code <= 0x30FF or 0x31F0 <= code <= 0x31FF or 0xFF66 <= code <= 0xFF9D:
+        return "kana"
+    if (0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF or 0xF900 <= code <= 0xFAFF
+            or 0x20000 <= code <= 0x2FFFF):
+        return "han"
+    if 0xAC00 <= code <= 0xD7AF or 0x1100 <= code <= 0x11FF or 0x3130 <= code <= 0x318F:
+        return "hangul"
+    if 0x0900 <= code <= 0x097F or 0xA8E0 <= code <= 0xA8FF:
+        return "devanagari"
+    if "LATIN" in unicodedata.name(char, ""):
+        return "latin"
+    return "other"
+
+
+def script_profile(text: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for char in text:
+        script = _script(char)
+        if script:
+            counts[script] = counts.get(script, 0) + 1
+    return counts
+
+
+# Scripts that count as the target language's own writing system.
+TARGET_SCRIPTS = {
+    "ja": frozenset(("kana", "han")),
+    "zh-Hans": frozenset(("han",)),
+    "zh-Hant": frozenset(("han",)),
+    "ko": frozenset(("hangul", "han")),
+    "hi": frozenset(("devanagari",)),
+}
+
+
+# ------------------------------------------------ Latin-script language ID
+# Short, distinctive function words. Used only to tell Latin-script languages
+# apart for wrong-language detection, never to judge translation quality.
+FUNCTION_WORDS = {
+    "en": frozenset("the and of to is are shall must be when if within than with for this that not or by from which while".split()),
+    "es": frozenset("el la los las y del que es son debe deberá cuando si dentro de con para este esta no por mientras se".split()),
+    "de": frozenset("der die das und ist sind muss müssen wenn innerhalb von mit für nicht oder durch während den dem des ein eine zu".split()),
+    "fr": frozenset("le la les et du des est sont doit doivent lorsque quand si dans avec pour ce cette ne pas ou par pendant une un".split()),
+    "it": frozenset("il lo la gli le e del della che è sono deve devono quando se entro con per questo questa non o da durante un una".split()),
+    "pt": frozenset("o a os as e do da que é são deve devem quando se dentro com para este esta não ou por durante um uma".split()),
+}
+_WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
+
+
+def latin_language_scores(text: str) -> dict[str, int]:
+    words = [w.casefold() for w in _WORD.findall(text)]
+    return {code: sum(w in vocabulary for w in words) for code, vocabulary in FUNCTION_WORDS.items()}
+
+
+# --------------------------------------------------------- normalization
+
+def protected_prose(text: str, *, canonical: bool = False) -> str:
+    """Return text with engineering literals removed (detection only)."""
+    if canonical:
+        return CANONICAL_PLACEHOLDER.sub(" ", text)
+    try:
+        protection = EngineeringTokenProtector().protect(text)
+    except ProtectionError:
+        return text
+    return CANONICAL_PLACEHOLDER.sub(" ", protection.protected_text)
+
+
+def _comparable(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return " ".join(_WORD.findall(text))
+
+
+def _meaningful(prose: str) -> bool:
+    words = _WORD.findall(prose)
+    letters = sum(len(w) for w in words)
+    cjk = sum(1 for c in prose if _script(c) in ("han", "kana", "hangul"))
+    return len(words) >= 3 or cjk >= 4 or letters >= 12
+
+
+# ------------------------------------------------------------ hard checks
+
+def language_problem(source_prose: str, target_prose: str, source_language: str,
+                     target_language: str) -> str | None:
+    """Return COPIED_SOURCE / WRONG_SCRIPT / WRONG_LANGUAGE, or None.
+
+    Both arguments must already have engineering literals removed.
+    """
+    if not _meaningful(source_prose):
+        return None
+    if _comparable(source_prose) and _comparable(source_prose) == _comparable(target_prose):
+        if source_language in LATIN_LANGUAGES and target_language in LATIN_LANGUAGES:
+            # Mixed-language documents often contain text already in the
+            # target language (an English heading in a Spanish spec). Only a
+            # copy that is clearly in the source language is an error.
+            scores = latin_language_scores(source_prose)
+            if scores[source_language] >= 2 and scores[source_language] > scores[target_language]:
+                return "COPIED_SOURCE"
+            return None
+        if script_profile(source_prose).keys() <= {"latin"} and target_language in LATIN_LANGUAGES:
+            return None  # Latin text inside a non-Latin source, kept as-is.
+        return "COPIED_SOURCE"
+    profile = script_profile(target_prose)
+    letters = sum(profile.values())
+    if not letters:
+        return "WRONG_SCRIPT"
+    if target_language in TARGET_SCRIPTS:
+        own = sum(profile.get(script, 0) for script in TARGET_SCRIPTS[target_language])
+        if own < max(1, 0.3 * letters):
+            return "WRONG_SCRIPT"
+        if target_language in ("zh-Hans", "zh-Hant") and profile.get("kana", 0) > 0.1 * own:
+            return "WRONG_SCRIPT"  # Japanese output for a Chinese target.
+        if target_language == "ja" and source_language in ("zh-Hans", "zh-Hant") and not profile.get("kana"):
+            # Japanese prose of any length uses kana; pure Han is copied Chinese.
+            if len(target_prose.strip()) > 8:
+                return "WRONG_LANGUAGE"
+        return None
+    if target_language in LATIN_LANGUAGES:
+        foreign = letters - profile.get("latin", 0)
+        if foreign > 0.1 * letters:
+            return "WRONG_SCRIPT"
+        if source_language in LATIN_LANGUAGES:
+            scores = latin_language_scores(target_prose)
+            words = len(_WORD.findall(target_prose))
+            if (words >= 6 and scores[source_language] >= 3
+                    and scores[source_language] > 2 * max(1, scores[target_language])):
+                return "WRONG_LANGUAGE"
+    return None
+
+
+# Spelled-out unit names that duplicate a protected value's own unit.
+UNIT_WORDS = {
+    "ms": "ミリ秒 毫秒 मिलीसेकंड मिली सेकंड milisegundos milisegundo Millisekunden Millisekunde millisecondes milliseconde millisecondi millisecondo milissegundos milissegundo 밀리초 milliseconds millisecond",
+    "s": "秒間 秒钟 秒鐘 秒 सेकंड segundos segundo Sekunden Sekunde secondes seconde secondi secondo 초 seconds second",
+    "seconds": "秒間 秒钟 秒鐘 秒 सेकंड segundos segundo Sekunden Sekunde secondes seconde secondi secondo 초 seconds second",
+    "second": "秒間 秒钟 秒鐘 秒 सेकंड segundos segundo Sekunden Sekunde secondes seconde secondi secondo 초 seconds second",
+    "us": "マイクロ秒 微秒 माइक्रोसेकंड microsegundos Mikrosekunden microsecondes microsecondi 마이크로초 microseconds",
+    "µs": "マイクロ秒 微秒 माइक्रोसेकंड microsegundos Mikrosekunden microsecondes microsecondi 마이크로초 microseconds",
+    "μs": "マイクロ秒 微秒 माइक्रोसेकंड microsegundos Mikrosekunden microsecondes microsecondi 마이크로초 microseconds",
+    "min": "分間 分钟 分鐘 मिनट minutos minuto Minuten Minute minutes minuti 분 minutes",
+    "h": "時間 小时 小時 घंटे घंटा horas hora Stunden Stunde heures heure ore ora 시간 hours hour",
+    "km/h": "キロメートル毎時 キロ毎時 キロ 公里每小时 公里/小时 公里 千米每小时 千米 किलोमीटर kilómetros kilometros Kilometer kilomètres chilometri quilômetros quilómetros 킬로미터 kilometers kilometres",
+    "V": "ボルト 伏特 伏 वोल्ट voltios volts Volt volt 볼트",
+    "mV": "ミリボルト 毫伏 मिलीवोल्ट milivoltios Millivolt millivolts 밀리볼트",
+    "A": "アンペア 安培 एम्पियर amperios Ampere ampères ampere 암페어",
+    "mA": "ミリアンペア 毫安 मिलीएम्पियर miliamperios Milliampere milliampères 밀리암페어",
+    "°C": "℃ 摂氏 摄氏度 攝氏度 度 डिग्री grados Grad degrés gradi graus 도 degrees",
+    "rpm": "回転毎分 回転 转每分钟 转/分 आरपीएम revoluciones Umdrehungen tours giri rotações 회전",
+    "Hz": "ヘルツ 赫兹 赫茲 हर्ट्ज़ hercios Hertz hertz 헤르츠",
+    "kHz": "キロヘルツ 千赫 किलोहर्ट्ज़ kilohercios Kilohertz kilohertz 킬로헤르츠",
+    "%": "パーセント 百分之 प्रतिशत por ciento porcentaje Prozent pour cent per cento por cento 퍼센트 percent per cent",
+    "m": "メートル 米 मीटर metros Meter mètres metri 미터 meters metres",
+    "mm": "ミリメートル 毫米 मिलीमीटर milímetros Millimeter millimètres millimetri 밀리미터 millimeters",
+    "kg": "キログラム 千克 公斤 किलोग्राम kilogramos Kilogramm kilogrammes chilogrammi quilogramas 킬로그램 kilograms",
+    "bar": "バール 巴 बार bares",
+    "kPa": "キロパスカル 千帕 किलोपास्कल kilopascales Kilopascal kilopascals 킬로파스칼",
+    "Nm": "ニュートンメートル 牛米 牛·米 न्यूटन मीटर newton metros Newtonmeter newton-mètres 뉴턴미터",
+}
+# A time value already carries its unit; any spelled-out time unit after it
+# duplicates or contradicts it ("200 ms秒", "200 ms Sekunden").
+_TIME_WORDS = " ".join(UNIT_WORDS[key] for key in ("ms", "s", "us", "min", "h"))
+for _key in ("ms", "s", "seconds", "second", "us", "µs", "μs", "min", "h"):
+    UNIT_WORDS[_key] = _TIME_WORDS
+
+COMPARISON_PHRASES = tuple(sorted({
+    *"以上 以下 超過 超える 超えた 未満 より大きい より小さい を上回る を下回る".split(),
+    *"大于 小于 大於 小於 超过 不低于 不高于 不少于 不多于 至少 至多 高于 低于".split(),
+    *"이상 이하 초과 미만".split(),
+    "से अधिक", "से कम", "से ज़्यादा", "से ज्यादा", "कम से कम", "अधिकतम", "न्यूनतम",
+    "mayor que", "menor que", "más de", "menos de", "al menos", "como mínimo", "como máximo",
+    "superior a", "inferior a",
+    "größer als", "kleiner als", "mehr als", "weniger als", "mindestens", "höchstens",
+    "supérieur à", "supérieure à", "inférieur à", "inférieure à", "plus de", "moins de",
+    "au moins", "au plus",
+    "maggiore di", "minore di", "più di", "meno di", "almeno", "al massimo",
+    "maior que", "menor que", "mais de", "pelo menos", "no mínimo", "no máximo",
+    "greater than", "less than", "more than", "fewer than", "at least", "at most",
+    "above", "below", "exceeds", "exceeding",
+}, key=len, reverse=True))
+_COMPARISON = re.compile("|".join(re.escape(p) for p in COMPARISON_PHRASES), re.IGNORECASE)
+_PHRASES = "|".join(re.escape(p) for p in COMPARISON_PHRASES)
+# Directly adjacent only: "at least [S1]", "大于[S1]", "[S1]以上", "[S1] से अधिक".
+_COMPARISON_BEFORE = re.compile(
+    r"(?:(?<![^\W\d_])(?:" + "|".join(re.escape(p) for p in COMPARISON_PHRASES if p[0].isascii()) + r")"
+    r"|(?:" + "|".join(re.escape(p) for p in COMPARISON_PHRASES if not p[0].isascii()) + r"))[\s\u3000]*$",
+    re.IGNORECASE)
+_COMPARISON_AFTER = re.compile(r"^[\s\u3000]*(?:" + _PHRASES + r")", re.IGNORECASE)
+
+
+def _unit_of(value: str) -> str | None:
+    value = value.strip()
+    stripped = value.lstrip("<>=!≤≥ \t")
+    if stripped.endswith("%"):
+        return "%"
+    match = NUMBER_UNIT.fullmatch(stripped)
+    return match.group("unit") if match else None
+
+
+def _is_comparison(value: str) -> bool:
+    return bool(re.match(r"\s*(?:<=|>=|==|!=|<|>|=|≤|≥)", value))
+
+
+HANGUL_PARTICLES = frozenset("로에의를을이가은는간동")
+
+
+def _starts_with_word(text: str, words: list[str]) -> bool:
+    text = text.lstrip(" \t　")
+    for word in sorted(words, key=len, reverse=True):
+        if text[:len(word)].casefold() == word.casefold():
+            rest = text[len(word):len(word) + 1]
+            # Han/kana unit words are complete on their own. Latin, Hangul and
+            # Devanagari words need a boundary ("초" must not match "초과").
+            if _script(word[-1]) in ("han", "kana") or not rest or not rest.isalpha():
+                return True
+            if _script(word[-1]) == "hangul" and (len(word) > 1 or rest in HANGUL_PARTICLES):
+                # Korean particles attach directly ("킬로미터로"); one-syllable
+                # units still must not match words such as 초과 or 도달.
+                return True
+    return False
+
+
+def slot_neighbourhood(canonical: str, values: tuple[str, ...]) -> list[tuple[str, str, str]]:
+    """(value, text before, text after) for each canonical slot, in order."""
+    output = []
+    matches = list(CANONICAL_PLACEHOLDER.finditer(canonical))
+    for match in matches:
+        index = int(match.group()[8:12]) - 1
+        if not 0 <= index < len(values):
+            continue
+        before = CANONICAL_PLACEHOLDER.sub(" ", canonical[max(0, match.start() - 14):match.start()])
+        after = CANONICAL_PLACEHOLDER.sub(" ", canonical[match.end():match.end() + 14])
+        output.append((values[index], before, after))
+    return output
+
+
+def redundancy_problem(source_canonical: str, target_canonical: str,
+                       values: tuple[str, ...]) -> str | None:
+    """UNIT_DUPLICATED / COMPARISON_DUPLICATED for canonical (placeholder) text."""
+    source_context = {value: (before, after) for value, before, after
+                      in slot_neighbourhood(source_canonical, values)}
+    for value, before, after in slot_neighbourhood(target_canonical, values):
+        unit = _unit_of(value)
+        if unit and unit in UNIT_WORDS and _starts_with_word(after, UNIT_WORDS[unit].split()):
+            source_after = source_context.get(value, ("", ""))[1]
+            if not _starts_with_word(source_after, UNIT_WORDS[unit].split()):
+                return "UNIT_DUPLICATED"
+        if _is_comparison(value):
+            # Only a comparison word directly beside the value counts.
+            src_before, src_after = source_context.get(value, ("", ""))
+            added = _COMPARISON_BEFORE.search(before) or _COMPARISON_AFTER.search(after)
+            if added and not _COMPARISON.search(src_before + " " + src_after):
+                return "COMPARISON_DUPLICATED"
+    return None
+
+
+# ------------------------------------------------------------- modality
+
+OBLIGATION = {
+    "en": r"\b(?:shall|must|is required to|are required to|has to|have to)\b",
+    "ja": r"しなければならない|なければならない|しなければならず|ねばならない|ものとする|こととする|必要がある|すること(?:。|$)|必須",
+    "zh-Hans": r"必须|应当|应该|应|须|需要|务必",
+    "zh-Hant": r"必須|應當|應該|應|須|需要|務必",
+    "ko": r"해야\s*한다|하여야\s*한다|해야\s*합니다|하여야\s*합니다|해야\s*함|하여야\s*함|필수",
+    "hi": r"चाहिए|अनिवार्य|आवश्यक|होगा|होगी|होंगे|करेगा|करेगी|करेंगे|ना होगा|अवश्य",
+    "es": r"\b(?:deberá|deberán|debe|deben|tiene que|tienen que|ha de|han de|es obligatorio|está obligado)\b",
+    "de": r"\b(?:muss|müssen|soll|sollen|hat\b.{0,40}\bzu|haben\b.{0,40}\bzu|ist\b.{0,40}\bzu|sind\b.{0,40}\bzu|erforderlich|verpflichtet)\b",
+    "fr": r"\b(?:doit|doivent|devra|devront|est tenu|sont tenus|il faut|obligatoire)\b",
+    "it": r"\b(?:deve|devono|dovrà|dovranno|è obbligatori[oa]|è necessario)\b",
+    "pt": r"\b(?:deve|devem|deverá|deverão|tem de|têm de|tem que|têm que|é obrigatório)\b",
+}
+_OBLIGATION = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in OBLIGATION.items()}
+
+
+def has_obligation(text: str, language: str) -> bool:
+    pattern = _OBLIGATION.get(language)
+    return bool(pattern and pattern.search(text))
+
+
+def modality_problem(source: str, target: str, source_language: str,
+                     target_language: str) -> str | None:
+    if source_language not in _OBLIGATION or target_language not in _OBLIGATION:
+        return None
+    if has_obligation(source, source_language) and not has_obligation(target, target_language):
+        return "MODALITY_WEAKENED"
+    return None
+
+
+WARNING_TEXT = {
+    "COPIED_SOURCE": "The translation is identical to the source text.",
+    "WRONG_SCRIPT": "The translation is not written in the target language's script.",
+    "WRONG_LANGUAGE": "The translation appears to be in the source language, not the target language.",
+    "UNIT_DUPLICATED": "A unit word is repeated after a value that already includes its unit (for example '200 ms 秒').",
+    "COMPARISON_DUPLICATED": "A comparison word is repeated beside a value that already includes its operator (for example '≥ 50 km/h 以上').",
+    "MODALITY_WEAKENED": "The source states an obligation (shall/must), but no obligation wording was found in the translation.",
+}
+
+
+def review_warnings(source: str, target: str, source_language: str,
+                    target_language: str) -> list[str]:
+    """Human-readable review warnings for plain (restored) source/target text."""
+    if not source.strip() or not target.strip():
+        return []
+    codes: list[str] = []
+    problem = language_problem(protected_prose(source), protected_prose(target),
+                               source_language, target_language)
+    if problem:
+        codes.append(problem)
+    try:
+        protector = EngineeringTokenProtector()
+        src = protector.protect(source)
+        values = tuple(span.original_text for span in src.protected_spans)
+        tgt = protector.protect(target, values or None)
+        # Map target spans back onto the source slot numbering by value.
+        lookup: dict[str, int] = {}
+        for span in src.protected_spans:
+            lookup.setdefault(span.original_text, int(span.placeholder[8:12]))
+        canonical = tgt.original_text
+        parts, cursor = [], 0
+        for span in tgt.protected_spans:
+            if span.original_text in lookup:
+                parts.extend((canonical[cursor:span.start_position],
+                              f"__IAST_P{lookup[span.original_text]:04d}__"))
+                cursor = span.end_position
+        parts.append(canonical[cursor:])
+        redundancy = redundancy_problem(src.protected_text, "".join(parts), values)
+        if redundancy:
+            codes.append(redundancy)
+    except ProtectionError:
+        pass
+    modality = modality_problem(source, target, source_language, target_language)
+    if modality:
+        codes.append(modality)
+    return [WARNING_TEXT[code] for code in codes]

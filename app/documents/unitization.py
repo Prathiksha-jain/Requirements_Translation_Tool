@@ -22,6 +22,8 @@ def structural_kind(text: str) -> str | None:
         return 'label'
     if len(stripped) <= 80 and PAGE_COUNT.fullmatch(stripped):
         return 'passthrough'
+    if stripped and not any(c.isalpha() for c in stripped):
+        return 'passthrough'  # Page numbers, dot leaders, values: nothing to translate.
     try:
         protection = EngineeringTokenProtector().protect(text)
     except ProtectionError:
@@ -51,6 +53,7 @@ def document_units(blocks: list['ExtractedBlock']) -> list[PdfUnit]:
                 labels = [DocumentLabel(text=previous.original_text, page=previous.page, order=previous.order)]
         output.append(PdfUnit(unit_id=f'p{block.page}-b{block.order}', page=block.page, order=block.order,
             original_text=block.text, heading=block.heading, labels=labels,
+            layout=None if kind else block.layout,
             kind='passthrough' if kind else 'prose',
             translation_status='passthrough' if kind else 'pending',
             current_translation=block.text if kind else ''))

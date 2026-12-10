@@ -10,7 +10,7 @@ from app.documents.state import PdfJob
 
 
 class PdfJobStore:
-    FILES = {'source.pdf', 'state.json', 'state.tmp', 'translated_en.pdf', 'output.tmp'}
+    FILES = {'source.pdf', 'state.json', 'state.tmp', 'translated.pdf', 'translated_en.pdf', 'output.tmp'}
 
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()

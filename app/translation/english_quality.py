@@ -57,3 +57,10 @@ def validate_english_surface(text: str, request: TranslationRequest) -> None:
     if any(LOWER_CAMEL.fullmatch(word) and word not in source_words
            for word in ASCII_WORD.findall(prose)):
         raise EnglishSurfaceQualityError("GENERATED_COMPOUND_CASE")
+
+    # Copied source (e.g. Spanish returned unchanged) or source-language output.
+    from app.translation.language_quality import language_problem
+    problem = language_problem(CANONICAL_PLACEHOLDER.sub(" ", request.unit.source_text), prose,
+                               str(request.unit.source_language), "en")
+    if problem:
+        raise EnglishSurfaceQualityError(problem)

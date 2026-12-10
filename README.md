@@ -1,21 +1,33 @@
 # IAST Requirements Translator
 
-An internal, local/offline technical-document translation and review project.
-Planned languages: English, Japanese, Simplified Chinese, Traditional Chinese,
-Hindi, and Spanish.
+An internal, local/offline technical-document translation and review project
+for automotive engineering requirements (ECU software, diagnostics, CAN/LIN
+signals, vehicle functions).
 
+Languages: English, Japanese, Simplified Chinese, Traditional Chinese, Korean,
+Hindi, German, French, Spanish, Italian and Portuguese. Every direction pairs
+English with one other language (for example ja → en, en → de).
 
 ## Current status
 
-The text prototype runs local Qwen translation through the
-browser and `POST /api/v1/translate`. It supports explicit languages, protected
-terms, safe rejection, integrity details, copying results and clearing the form.
-Outputs are drafts requiring engineering review. Protected slots can move for
-target-language grammar; token preservation does not establish semantic correctness.
-English targets use one whole-sentence, plain-text completion with generic typed
-placeholder hints and strict validation before canonical restoration. Other targets retain ordered-slot translation. English is the
-default target; all six languages remain selectable. Quality and speed of the new
-English path await manual testing; no real-model evaluation was run for this change.
+The text prototype and the PDF workflow run local Qwen translation through the
+browser. Outputs are drafts requiring engineering review.
+
+- **English targets** use one whole-sentence, plain-text completion with typed
+  literal hints and strict validation before canonical restoration.
+- **Other targets** use ordered-slot translation. Each slot is described to the
+  model in a read-only legend (identifier, DTC, duration, value with unit,
+  comparison with operator), and the prompt states the target language's
+  mandatory/recommended/permitted/prohibited modal forms (for example
+  〜しなければならない, 必须, muss, deberá).
+- **Automatic checks** reject and retry once: copied source text, output in the
+  wrong script or language, a unit word added after a value that already has a
+  unit (`200 ms秒`), and a comparison word added beside a comparison that already
+  has its operator (`≥ 50 km/h以上`). A lost obligation (source says *shall/must*,
+  translation has no obligation wording) is retried once and then shown to the
+  reviewer as a warning.
+- Engineering literals (requirement IDs, signals, DTCs, hex values, numbers with
+  units, comparisons) are never produced by the model; Python restores them exactly.
 
 ## Run the Prototype
 
@@ -37,61 +49,80 @@ languages. Input is not automatically saved. Keep this prototype on localhost.
 
 See [structured translation](docs/STRUCTURED_TRANSLATION.md) for safety limits.
 
-## PDF to English PDF
+## PDF translation (original layout preserved)
 
 Install the current dependencies with `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`,
 then use the startup command above with **one Uvicorn worker**.
-Open **PDF Translation**, choose the source language, upload a digitally generated
-PDF, and select **Start Local Translation**. Progress updates while blocks are
-translated sequentially using the same cached Qwen engine as manual text.
-When processing finishes, the review panel opens with every source/English pair.
-Failed blocks remain visible and can be resolved by entering English text.
-Use **Save edit** (or **Save all edits**), refresh to confirm the saved text, then
-use **Approve unit** or **Approve all saved units** after checking every unit.
-Save and approval are separate actions. Download is blocked until all units are
-approved. Saving any edit revokes that unit's approval and invalidates the old PDF.
-Approval and export also verify that recognized source engineering values remain
-exact with the same occurrence counts. Incomplete drafts may be saved, but notes
-that omit protected identifiers/measurements cannot be approved as translations.
-These checks do not prove meaning; conditions and actor/action relationships still
-require human review. The English prompt separates instructions from source text
-and uses the explicitly selected source language; no automatic detection is added.
-Click **Generate / Download English PDF** to generate and download the complete document.
-The app never silently omits failed blocks or substitutes untranslated source.
-Use **Delete local job** when finished. Refreshing the browser reconnects to
-the latest job in that tab; its random ID also appears in the URL for bookmarking.
-Only the ID is stored in session storage, not document text. A stale tab cannot
-overwrite newer edits; reload the review if a revision conflict is reported.
 
-Output is a newly typeset PDF, not a recreation of the source layout. Images,
-diagrams and table geometry are excluded. Complex columns/table text and headings
-need careful extraction review. A page without meaningful extractable text blocks
-the document with an OCR-required message, including mixed text/image-only PDFs.
-Large blocks are not arbitrarily split; over-limit units require manual resolution.
+1. Open **PDF Translation**, choose the source language and the target language,
+   upload a digitally generated PDF, and select **Start Local Translation**.
+   Blocks are translated one at a time using the same cached Qwen engine as manual text.
+2. Review every source/translation pair. Units with a **CHECK** note have a
+   quality warning (copied text, wrong language, doubled unit or comparison, lost
+   *shall/must*). Fix and **Save edit**, then **Approve unit** or **Approve all saved units**.
+3. Choose **Output → Original layout** (default) or **Plain text (reflowed)** and click
+   **Generate / Download translated PDF**.
+
+### How the original layout is kept
+
+- Every source page is reused as it is: images, diagrams, vector drawings, table
+  rules, background colours, headers, footers and links stay in place.
+- Only the glyphs of translated prose are removed (redaction limited to text), and
+  the approved translation is written into the same area with the original font
+  size, colour, bold/italic, serif/sans style and alignment.
+- Ruled tables are detected and each cell becomes its own unit, so a translated
+  cell stays inside its cell.
+- Items that share a row but sit far apart (left/right headers, a table-of-contents
+  title, its dot leader and its page number) are kept apart.
+- Text without letters (page numbers, dot leaders, values), section numbers,
+  requirement IDs and other pure engineering literals are never sent to the model
+  and stay exactly where they are.
+- A leading requirement ID, section number or bullet (`REQ-001:`, `3.2.1`, `•`) is
+  kept outside the model input and put back verbatim, so it cannot move into the
+  middle of the translated sentence.
+- Longer translations first use free space to the right and below (never crossing
+  other text, images or table rules), then shrink. If a unit must shrink below 60%
+  of its original size, the export lists it under **Layout notes**.
+- MuPDF's built-in fallback fonts cover Latin, CJK, Hangul and Devanagari, so no
+  font files are needed. JavaScript, embedded files and document metadata of the
+  source are removed from the output.
+
+Known limits: scanned/image-only pages still need OCR (the upload is rejected with
+an OCR-required message). Unruled tables are handled as normal text blocks. Text
+drawn at arbitrary angles is written horizontally. Translated text uses MuPDF's
+standard fonts, not the source's embedded fonts.
+
+### Review rules
+
+The review panel lists every unit. Failed blocks remain visible and can be resolved
+by entering the translation manually or retried. Save and approval are separate
+actions; saving any edit revokes that unit's approval and invalidates the old PDF.
+Approval and export verify that recognized source engineering values remain exact
+with the same occurrence counts. These checks do not prove meaning; conditions and
+actor/action relationships still require human review. The app never silently
+omits failed blocks or substitutes untranslated source. Use **Delete local job**
+when finished. Refreshing the browser reconnects to the latest job in that tab.
 
 Uploads are capped at 20 MB, 100 pages, 1000 blocks and 500,000 extracted characters
 by default. `PDF_*` settings in `.env.example` configure limits and retention.
-Each generated job directory contains `source.pdf`, atomic `state.json`, and
-`translated_en.pdf` after generation. `machine_translation` preserves initial output;
-`current_translation` is the only editable, approved and exported value. Saved edits
-survive browser refresh and server restart. Jobs expire 24 hours after their last
-state update by default; active translation jobs are exempt. Shutdown retains jobs.
-A cleanup worker retries expired artifacts every 30 seconds; stale uploads from
-an interrupted process are also cleaned on startup/periodic cleanup. Downloaded
-files are under the user's control. Download before expiry. Interrupted translation
-jobs reopen for review: finished units remain, unfinished units require human text.
-The shared English adapter permits one retry for placeholder inventory failures only,
-using token-only validation feedback. PDF jobs do not add an outer retry.
+Each job directory contains `source.pdf`, atomic `state.json`, and `translated.pdf`
+after generation (downloaded as `<name>_translated_<target>.pdf`).
+`machine_translation` preserves initial output; `current_translation` is the only
+editable, approved and exported value. Jobs expire 24 hours after their last state
+update by default; active translation jobs are exempt. Interrupted translation jobs
+reopen for review: finished units remain, unfinished units require human text.
+Jobs created by an older version have no saved page positions; their export falls
+back to the reflowed layout; upload the PDF again to get the original layout.
 
 PyMuPDF is the single local PDF library for extraction, output and rendering. It
 is dual licensed under AGPL/commercial terms; review those terms before distributing
-this application. No OCR, cloud service, runtime model download or external PDF
-assets are used. Real translation quality remains subject to engineering review.
+this application. No cloud service, runtime model download or external PDF assets
+are used. Real translation quality remains subject to engineering review.
 
 ### Earlier foundation
 
 Domain contracts and local mock architecture are implemented:
-- Six explicit language codes and ten English-pivot directions.
+- Explicit language codes with English-pivot directions (eleven languages).
 - Strict source references, semantic translation units, engine requests/results.
 - Replaceable synchronous engine Protocol and injected translation service.
 - Deterministic mock output, clearly marked as not genuine translation.

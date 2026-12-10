@@ -9,12 +9,10 @@ from app.domain.languages import is_supported_pair, require_supported_pair
 EXPECTED_NAMES = {
     "en": "English", "ja": "Japanese", "zh-Hans": "Simplified Chinese",
     "zh-Hant": "Traditional Chinese", "hi": "Hindi", "es": "Spanish",
+    "de": "German", "fr": "French", "it": "Italian", "pt": "Portuguese", "ko": "Korean",
 }
-ALLOWED = {
-    ("en", "ja"), ("ja", "en"), ("en", "zh-Hans"), ("zh-Hans", "en"),
-    ("en", "zh-Hant"), ("zh-Hant", "en"), ("en", "hi"), ("hi", "en"),
-    ("en", "es"), ("es", "en"),
-}
+ALLOWED = {pair for code in EXPECTED_NAMES if code != "en"
+           for pair in (("en", code), (code, "en"))}
 
 
 def test_exact_codes_and_names() -> None:

@@ -23,7 +23,7 @@ TARGET_TAGS = MappingProxyType({
 
 def target_tag(target: Language) -> str:
     if target not in TARGET_TAGS:
-        raise EngineCapabilityError("MADLAD has no validated native Traditional Chinese target.")
+        raise EngineCapabilityError("MADLAD has no validated target tag for this language.")
     return TARGET_TAGS[target]
 
 

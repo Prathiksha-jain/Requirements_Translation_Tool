@@ -10,7 +10,7 @@ from app.protection.typed import NAMESPACE
 
 def validate_review(source: str, text: str, *, approve: bool) -> None:
     if not text.strip():
-        raise DocumentError('Enter non-empty English text before saving or approving.')
+        raise DocumentError('Enter non-empty translated text before saving or approving.')
     normalized = unicodedata.normalize('NFKC', text)
     normalized = ''.join(c for c in normalized if unicodedata.category(c) != 'Cf')
     if NAMESPACE.search(normalized) or '__IAST' in normalized.upper() or '```' in text:

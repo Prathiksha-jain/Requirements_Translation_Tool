@@ -62,8 +62,15 @@ def review(client, job_id, texts, approve=False):
     return response
 
 
-def generate(client, job_id):
-    return client.post(f'/api/v1/pdf/jobs/{job_id}/export')
+def generate(client, job_id, layout=None):
+    suffix = f'?layout={layout}' if layout else ''
+    return client.post(f'/api/v1/pdf/jobs/{job_id}/export{suffix}')
+
+
+def plain_text(content):
+    """Extracted text with ligatures expanded and whitespace collapsed."""
+    with pymupdf.open(stream=content, filetype='pdf') as document:
+        return ' '.join(' '.join(page.get_text(flags=0).split()) for page in document)
 
 
 def wait_job(client, job_id):
@@ -94,16 +101,21 @@ def test_end_to_end_review_export(pdf_client):
     assert client.get(f'/api/v1/pdf/jobs/{job_id}/review').status_code == 200
     response = review(client, job_id, {u['unit_id']:u['current_translation'] for u in job['units']}, approve=True)
     assert response.json()['status'] == 'ready'
-    assert generate(client, job_id).status_code == 200
+    exported = generate(client, job_id)
+    assert exported.status_code == 200 and exported.json()['job']['output_layout'] == 'original'
     result = client.get(f'/api/v1/pdf/jobs/{job_id}/download')
     assert result.status_code == 200 and result.content.startswith(b'%PDF-')
     assert result.headers['content-type'] == 'application/pdf'
-    assert (manager.settings.pdf_work_dir / job_id / 'translated_en.pdf').stat().st_size > 0
+    assert (manager.settings.pdf_work_dir / job_id / 'translated.pdf').stat().st_size > 0
     assert '_translated_en.pdf' in result.headers['content-disposition']
     with pymupdf.open(stream=result.content, filetype='pdf') as output:
-        text = ''.join(p.get_text() for p in output)
-        assert 'First wrapped line continued requirement.' in text and 'Source page 2' in text
-        assert 'Page 1 of' in text and '__IAST_' not in text
+        assert len(output) == 2  # Same pages as the source document.
+    assert 'First wrapped line continued requirement.' in plain_text(result.content)
+    assert generate(client, job_id, 'reflow').json()['job']['output_layout'] == 'reflow'
+    reflowed = client.get(f'/api/v1/pdf/jobs/{job_id}/download').content
+    assert 'First wrapped line continued requirement.' in plain_text(reflowed) and 'Source page 2' in plain_text(reflowed)
+    assert 'Page 1 of' in plain_text(reflowed)
+    assert '__IAST_' not in plain_text(reflowed) and '__IAST_' not in plain_text(result.content)
     assert client.delete(f'/api/v1/pdf/jobs/{job_id}').status_code == 204
     assert client.get(f'/api/v1/pdf/jobs/{job_id}').status_code == 404
 
@@ -271,7 +283,7 @@ def test_failed_unit_manual_resolution_and_edit_revokes_approval(pdf_client):
     key = job['units'][0]['unit_id']
     review(client, job_id, {key:'A further reviewer edit.'})
     assert client.get(f'/api/v1/pdf/jobs/{job_id}/download').status_code == 422
-    assert not (manager.settings.pdf_work_dir / job_id / 'translated_en.pdf').exists()
+    assert not (manager.settings.pdf_work_dir / job_id / 'translated.pdf').exists()
     assert review(client, job_id, {key:'A further reviewer edit.'}, approve=True).json()['status'] == 'ready'
 
 
@@ -292,13 +304,18 @@ def test_export_failure_retry_and_missing_output_regeneration(pdf_client, monkey
     original = pdf.export_pdf
     def fail(_):
         raise RuntimeError('secret local path')
+    from app.exporters import layout
+    original_layout = layout.export_layout_pdf
     monkeypatch.setattr(pdf, 'export_pdf', fail)
+    monkeypatch.setattr(layout, 'export_layout_pdf', lambda *a: fail(a))
     response = generate(client, job_id)
     assert response.status_code == 422 and 'secret' not in response.text
+    assert generate(client, job_id, 'reflow').status_code == 422
     monkeypatch.setattr(pdf, 'export_pdf', original)
+    monkeypatch.setattr(layout, 'export_layout_pdf', original_layout)
     assert generate(client, job_id).status_code == 200
     assert client.get(f'/api/v1/pdf/jobs/{job_id}/download').status_code == 200
-    (manager.settings.pdf_work_dir / job_id / 'translated_en.pdf').unlink()
+    (manager.settings.pdf_work_dir / job_id / 'translated.pdf').unlink()
     assert generate(client, job_id).status_code == 200
     assert client.get(f'/api/v1/pdf/jobs/{job_id}/download').status_code == 200
 

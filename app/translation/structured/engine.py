@@ -10,6 +10,22 @@ from app.translation.structured import ordered_prompt as prompt
 from app.translation.structured.slots import split_source, StructuredOutputError
 from app.translation.structured.ordered import abstract_source, ordered_grammar, parse_ordered, reconstruct_ordered
 from app.translation.structured.trace import StructuredTrace, observe
+from app.translation.language_quality import (language_problem, modality_problem,
+    protected_prose, redundancy_problem)
+
+MAX_ATTEMPTS = 2
+RETRYABLE_CODES = frozenset(("SEGMENT_CONTENT_ERROR", "SEGMENT_SCHEMA_ERROR", "COPIED_SOURCE",
+    "WRONG_SCRIPT", "WRONG_LANGUAGE", "UNIT_DUPLICATED", "COMPARISON_DUPLICATED"))
+RETRY_REASONS = {
+    "SEGMENT_CONTENT_ERROR": "it copied a slot value or formatting into the text, or left the text untranslated. Use each slot only as {\"s\":\"Sn\"} and translate all prose.",
+    "SEGMENT_SCHEMA_ERROR": "the parts array did not use every slot exactly once in alternating text/slot order.",
+    "COPIED_SOURCE": "it repeated the source text instead of translating it.",
+    "WRONG_SCRIPT": "it was not written in the target language and its normal script.",
+    "WRONG_LANGUAGE": "it was written in the source language instead of the target language.",
+    "UNIT_DUPLICATED": "it added a unit word after a slot that already contains its unit. Do not add any unit word next to such a slot.",
+    "COMPARISON_DUPLICATED": "it added a comparison word next to a slot that already contains its comparison operator. Do not add such words.",
+    "MODALITY_WEAKENED": "the source states a mandatory requirement (shall/must) but the translation lost the obligation. Use the mandatory modal form required for the target language.",
+}
 
 class StructuredDecoding(QwenDecoding):
     max_tokens: int = 1536
@@ -60,48 +76,78 @@ class StructuredQwenEngine(QwenTranslationEngine):
         if len(request.protected_values) != len(plan.slots):
             raise StructuredOutputError("SEGMENT_SCHEMA_ERROR")
         source = abstract_source(plan)
-        conversation = prompt.messages(request, source)
         try:
             from llama_cpp import LlamaGrammar
             # Explicit JSON-safe grammar avoids the installed schema pattern converter's
             # unescaped-quote rule. There is no generic-JSON or free-form fallback.
             grammar = LlamaGrammar.from_string(ordered_grammar(len(plan.slots)), verbose=False)
-            with self._lock:
-                source_count = len(self._runtime.tokenize(source.encode(),add_bos=False,special=False))
-                prompt_count = len(self._runtime.tokenize(prompt.render_chat(conversation).encode(),add_bos=False,special=True))
-                budget = max(96, 3 * source_count + 20 * len(plan.slots) + 32)
-                if budget > self.decoding.max_tokens or prompt_count + budget > self.decoding.context_size:
-                    raise InputTooLongError("Complete structured prompt and output budget exceed context.")
-                inference_start = perf_counter()
-                response = self._runtime.create_chat_completion(messages=conversation, grammar=grammar,
-                    max_tokens=budget, seed=self.decoding.seed, temperature=0.7, top_p=0.8,
-                    top_k=20, min_p=0.0, repeat_penalty=1.0, stream=False)
-                inference_seconds = perf_counter() - inference_start
-            choice = response["choices"][0]
-            raw = choice["message"]["content"]
-            if not isinstance(raw,str):
-                raise StructuredOutputError("STRUCTURED_OUTPUT_ERROR")
-            timing = {"inference_seconds": inference_seconds, "prompt_tokens": prompt_count,
-                      "completion_tokens": response.get("usage", {}).get("completion_tokens", 0),
-                      "output_budget": budget}
-            observe(StructuredTrace(raw_model_output=raw, **timing))
-            if choice["finish_reason"] != "stop":
-                raise StructuredOutputError("OUTPUT_LIMIT",raw)
-            translated = parse_ordered(raw, plan, request.protected_values)
-            canonical = reconstruct_ordered(plan, translated)
-            if canonical == unit.source_text and any(
-                any(c.isalpha() for c in segment.source_text) for segment in plan.segments
-            ):
-                # Exact copying is not an accepted cross-language translation.
-                # This is only an echo check, not automatic language detection.
-                raise StructuredOutputError("SEGMENT_CONTENT_ERROR", raw)
-            if not canonical.strip():
-                raise StructuredOutputError("SEGMENT_CONTENT_ERROR",raw)
-            observe(StructuredTrace(raw_model_output=raw,structured_translation=translated,canonical_translation=canonical, **timing))
-            return TranslationResult(unit_id=unit.unit_id,source_text=unit.source_text,
-                translated_text=canonical,source_language=unit.source_language,
-                target_language=unit.target_language,engine_id=self.engine_id)
+            retry_reason = None
+            for attempt in range(MAX_ATTEMPTS):
+                try:
+                    canonical, soft = self._ordered_attempt(request, plan, source, grammar, retry_reason)
+                except StructuredOutputError as exc:
+                    if attempt + 1 < MAX_ATTEMPTS and exc.code in RETRYABLE_CODES:
+                        retry_reason = RETRY_REASONS.get(exc.code, RETRY_REASONS["SEGMENT_CONTENT_ERROR"])
+                        continue
+                    raise
+                if soft and attempt + 1 < MAX_ATTEMPTS:
+                    # Lost obligation is retried once, then left to human review.
+                    retry_reason = RETRY_REASONS[soft]
+                    continue
+                return TranslationResult(unit_id=unit.unit_id,source_text=unit.source_text,
+                    translated_text=canonical,source_language=unit.source_language,
+                    target_language=unit.target_language,engine_id=self.engine_id)
+            raise StructuredOutputError("SEGMENT_CONTENT_ERROR")  # pragma: no cover
         except TranslationEngineError:
             raise
         except Exception as exc:
             raise TranslationEngineError("Local constrained Qwen inference failed.") from exc
+
+    def _ordered_attempt(self, request: TranslationRequest, plan, source: str, grammar,
+                         retry_reason: str | None) -> tuple[str, str | None]:
+        """One constrained completion plus deterministic quality checks.
+
+        Returns the canonical translation and an optional soft problem code.
+        Hard problems raise StructuredOutputError.
+        """
+        unit = request.unit
+        conversation = prompt.messages(request, source, retry_reason)
+        with self._lock:
+            source_count = len(self._runtime.tokenize(source.encode(),add_bos=False,special=False))
+            prompt_count = len(self._runtime.tokenize(prompt.render_chat(conversation).encode(),add_bos=False,special=True))
+            budget = max(96, 3 * source_count + 20 * len(plan.slots) + 32)
+            if budget > self.decoding.max_tokens or prompt_count + budget > self.decoding.context_size:
+                raise InputTooLongError("Complete structured prompt and output budget exceed context.")
+            inference_start = perf_counter()
+            response = self._runtime.create_chat_completion(messages=conversation, grammar=grammar,
+                max_tokens=budget, seed=self.decoding.seed, temperature=0.7, top_p=0.8,
+                top_k=20, min_p=0.0, repeat_penalty=1.0, stream=False)
+            inference_seconds = perf_counter() - inference_start
+        choice = response["choices"][0]
+        raw = choice["message"]["content"]
+        if not isinstance(raw,str):
+            raise StructuredOutputError("STRUCTURED_OUTPUT_ERROR")
+        timing = {"inference_seconds": inference_seconds, "prompt_tokens": prompt_count,
+                  "completion_tokens": response.get("usage", {}).get("completion_tokens", 0),
+                  "output_budget": budget}
+        observe(StructuredTrace(raw_model_output=raw, **timing))
+        if choice["finish_reason"] != "stop":
+            raise StructuredOutputError("OUTPUT_LIMIT",raw)
+        translated = parse_ordered(raw, plan, request.protected_values)
+        canonical = reconstruct_ordered(plan, translated)
+        if canonical == unit.source_text and any(
+            any(c.isalpha() for c in segment.source_text) for segment in plan.segments
+        ):
+            # Exact copying is not an accepted cross-language translation.
+            raise StructuredOutputError("SEGMENT_CONTENT_ERROR", raw)
+        if not canonical.strip():
+            raise StructuredOutputError("SEGMENT_CONTENT_ERROR",raw)
+        source_prose = protected_prose(unit.source_text, canonical=True)
+        target_prose = protected_prose(canonical, canonical=True)
+        problem = (language_problem(source_prose, target_prose, str(unit.source_language), str(unit.target_language))
+                   or redundancy_problem(unit.source_text, canonical, request.protected_values))
+        if problem:
+            raise StructuredOutputError(problem, raw)
+        observe(StructuredTrace(raw_model_output=raw,structured_translation=translated,canonical_translation=canonical, **timing))
+        soft = modality_problem(source_prose, target_prose, str(unit.source_language), str(unit.target_language))
+        return canonical, soft
