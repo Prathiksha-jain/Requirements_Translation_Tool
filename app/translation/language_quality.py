@@ -327,6 +327,10 @@ def modality_problem(source: str, target: str, source_language: str,
     """
     if source_language not in _OBLIGATION or target_language not in _OBLIGATION:
         return None
+    if source_language == "ja" and target_language == "en":
+        source = re.sub(r"定めるものとする", "定める", source)
+        if re.search(r"\b(?:permitted|allowed)\s+only\b|\bonly\s+(?:permitted|allowed)\b", target, re.IGNORECASE):
+            source = re.sub(r"許可するものとする", "許可する", source)
     target_count, source_count = obligation_count(target, target_language), obligation_count(source, source_language)
     # English shares one modal across coordinated verbs ("shall enter X and
     # set Y"), so for English only a fully missing obligation is reliable.
@@ -698,7 +702,19 @@ def japanese_modal_hints(source: str, source_language: str, target_language: str
         return ()
     hints = []
     if re.search(r"すること[。）]?\s*$", source.strip()):
-        hints.append("The ending '〜すること' is a mandatory requirement: write a full sentence with 'shall'.")
+        hints.append("The ending '〜すること' is a mandatory requirement: write a full sentence with 'shall'. If no "
+                     "subject is stated, use the passive, e.g. 発火を防止すること = 'Ignition shall be prevented.' "
+                     "Never write 'To prevent', 'Prevent' or 'Prevention of'.")
     if "望ましい" in source and not _OBLIGATION["ja"].search(source):
         hints.append("'〜することが望ましい' covers the whole sentence: use 'should' for every action and never 'shall'.")
+    hints += [f"'{word}' means '{meaning}'" for word, meaning in _JAPANESE_WORDING.items() if word in source]
+    # One-word table labels have no context, so only a whole label matches.
+    if source.strip() in _JAPANESE_LABELS:
+        hints.append(f"This is a table or section label meaning '{_JAPANESE_LABELS[source.strip()]}'")
     return tuple(hints)
+
+
+_JAPANESE_WORDING = {"本書": "this document", "対応サービス": "supported services", "要求内容": "requirement description",
+                     "実車試験": "vehicle test", "横滑り": "vehicle sideslip", "指摘事項": "review findings",
+                     "ヒーターによる昇温中": "while being heated by the heater"}
+_JAPANESE_LABELS = {"拡張": "Extended", "範囲": "Range", "対象": "Subject", "参加者": "Participants", "判定": "Decision"}

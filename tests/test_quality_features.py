@@ -447,3 +447,14 @@ def test_recommendation_must_not_gain_a_shall():
     assert len(japanese_modal_hints(ja, "ja", "en")) == 1
     assert "shall" in japanese_modal_hints("発火を防止すること。", "ja", "en")[0]
     assert boundary_problem("状態からの復帰は、次回ONまで行わない", "Recovery shall not occur until next ON", "ja", "en") is None
+
+
+def test_japanese_document_wording_and_descriptive_endings():
+    from app.translation.language_quality import japanese_modal_hints, modality_problem
+    assert any("this document" in h for h in japanese_modal_hints("本書は要求を定めるものとする。", "ja", "en"))
+    assert any("Extended" in h for h in japanese_modal_hints("拡張", "ja", "en"))
+    assert not japanese_modal_hints("機能を拡張する。", "ja", "en")
+    assert modality_problem("本書は要求を定めるものとする。", "This document defines the requirements.", "ja", "en") is None
+    assert modality_problem("停止中に限り許可するものとする。", "It is permitted only when stopped.", "ja", "en") is None
+    assert modality_problem("停止中に限り許可するものとする。", "It is permitted when stopped.", "ja", "en") == "MODALITY_WEAKENED"
+    assert modality_problem("発火を防止すること。", "To prevent ignition.", "ja", "en") == "MODALITY_WEAKENED"
