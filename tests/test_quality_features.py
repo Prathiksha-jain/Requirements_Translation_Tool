@@ -429,7 +429,7 @@ def test_japanese_ika_without_a_value_is_not_a_comparison():
 def test_english_phrase_hints_and_known_mistranslations():
     from app.translation.language_quality import english_phrase_hints, phrase_problem
     source = "If either A exceeds 110 °C or B is below 8 V for 2 s without interruption"
-    assert any("si bien" in hint for hint in english_phrase_hints(source, "en", "es"))
+    assert any("Si se cumple" in hint for hint in english_phrase_hints(source, "en", "es"))
     assert english_phrase_hints(source, "ja", "en") == ()
     assert phrase_problem(source, "Si bien A supera 110 °C o B es inferior a 8 V", "en", "es") == "PHRASE_WRONG"
     assert phrase_problem(source, "Wenn A 110 °C überschreitet oder B 8 V unterliegt", "en", "de") == "PHRASE_WRONG"

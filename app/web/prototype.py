@@ -44,7 +44,8 @@ STRENGTH_FEEDBACK = {
     "COMPARISON_MISSING": ("The source compares a value with a limit (more than / less than / at least / at most / "
         "between). Keep that comparison word in the translation; never drop it."),
     "PHRASE_WRONG": ("A phrase was given a different meaning. 'either A or B' is a plain OR; 'without interruption' "
-        "means continuously; 'below X' means less than X."),
+        "means continuously; 'below X' means less than X. In Spanish begin with 'Si la ...' or 'Si se cumple', never "
+        "'Si bien'. In Japanese write '…超える、または…未満である状態が2 s間途切れることなく継続した場合'."),
     "BROKEN_GRAMMAR": ("The previous translation had a broken construction. Write fully grammatical sentences: join "
         "verb and modal correctly (Japanese 無効にしなければならない, not 無効にするしなければならない) and write German "
         "comparisons as 'größer als 90°' / 'unter 8 V', never '90° größer ist' / '8 V unterhalb liegt'."),

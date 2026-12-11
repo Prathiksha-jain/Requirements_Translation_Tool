@@ -646,10 +646,10 @@ _ENGLISH_PHRASES = (
         "fr": "inférieur à X", "es": "inferior a X", "it": "inferiore a X", "pt": "inferior a X", "hi": "X से कम"}),
     (r"\beither\b.+\bor\b", "'either A or B' is a plain OR", {
         "ja": "AまたはBのいずれか", "zh-Hans": "A或B中任一", "zh-Hant": "A或B中任一", "ko": "A 또는 B 중 하나",
-        "de": "entweder A oder B", "fr": "soit A, soit B", "es": "A o B (nunca 'si bien')", "it": "A oppure B", "pt": "A ou B",
+        "de": "entweder A oder B", "fr": "soit A, soit B", "es": "Si se cumple A o B", "it": "A oppure B", "pt": "A ou B",
         "hi": "A या B में से कोई भी"}),
     (r"\bwithout interruption\b|\buninterrupted|\bcontinuously\b", "'without interruption' means", {
-        "ja": "途切れることなく継続", "zh-Hans": "不间断地持续", "zh-Hant": "不間斷地持續", "ko": "중단 없이 지속", "de": "ohne Unterbrechung",
+        "ja": "途切れることなく継続した場合", "zh-Hans": "不间断地持续", "zh-Hant": "不間斷地持續", "ko": "중단 없이 지속", "de": "ohne Unterbrechung",
         "fr": "sans interruption", "es": "sin interrupción", "it": "senza interruzione", "pt": "sem interrupção",
         "hi": "बिना रुकावट लगातार"}),
     (r"\bsimultaneously\b", "'simultaneously' means", {
@@ -668,7 +668,7 @@ def english_phrase_hints(source: str, source_language: str, target_language: str
 # Phrases that are always wrong for the given English wording.
 _WRONG_PHRASE = {
     "es": (re.compile(r"\beither\b", re.IGNORECASE), re.compile(r"\bsi bien\b", re.IGNORECASE)),
-    "ja": (re.compile(r"without interruption", re.IGNORECASE), re.compile(r"続かずに|継続せずに")),
+    "ja": (re.compile(r"without interruption", re.IGNORECASE), re.compile(r"続かずに|継続せずに|(?:未満|超え|超過)[^、。]{0,4}となることなく")),
     "de": (re.compile(r"\b(?:below|less than)\b", re.IGNORECASE), re.compile(r"\bunterlieg(?:t|en)\b")),
 }
 
