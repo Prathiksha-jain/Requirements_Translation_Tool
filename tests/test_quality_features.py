@@ -409,3 +409,18 @@ def test_broken_japanese_modal_ending_is_caught():
     from app.translation.language_quality import grammar_problem
     assert grammar_problem("", "ECUはFUNC_BOOSTを無効にするしなければならない。", "en", "ja") == "BROKEN_GRAMMAR"
     assert grammar_problem("", "ECUはFUNC_BOOSTを無効にしなければならない。", "en", "ja") is None
+
+
+def test_japanese_wraps_join_without_a_space():
+    from app.documents.pdf import _join_visual_wrap as join
+    assert join("フェールセー", "フ") == "フェールセーフ"
+    assert join("判定し、E", "NG_SPEED_SIGを") == "判定し、ENG_SPEED_SIGを"
+    assert join("muss die ECU", "FUNC_BOOST") == "muss die ECU FUNC_BOOST"
+    assert join("차량이", "움직이기") == "차량이 움직이기"
+
+
+def test_japanese_ika_without_a_value_is_not_a_comparison():
+    from app.translation.language_quality import boundary_problem as check
+    assert check("ECU（以下「本ECU」という。）の要求を定める。", "It defines the ECU (hereinafter this ECU).", "ja", "en") is None
+    assert check("2 MPa以上であり、かつ5 km/h以下の場合", "2 MPa or more and 5 km/h or less", "ja", "en") is None
+    assert check("9 V以上16 V以下", "more than 9 V", "ja", "en") is not None

@@ -426,7 +426,7 @@ STRICT = {
 }
 INCLUSIVE = {
     "en": r"\b(?:at least|at most|minimum|maximum|inclusive|both included|within|no later than|or more|or greater|or higher|or less|or lower|or fewer|not less than|not more than|no less than|no more than|minimum of|maximum of)\b",
-    "ja": r"以上|以下|少なくとも|最低|最大|から.{0,20}まで|以内|～|〜",
+    "ja": r"[0-9][^、。]{0,8}以[上下]|少なくとも|最低|最大|から.{0,20}まで|以内|～|〜",
     "zh-Hans": r"以上|以下|不低于|不高于|不少于|不多于|至少|至多|不小于|不大于",
     "zh-Hant": r"以上|以下|不低於|不高於|不少於|不多於|至少|至多|不小於|不大於",
     "ko": r"이상|이하|최소|최대|이내",
@@ -462,7 +462,7 @@ _INCLUSIVE_RANGE = {
     "en": r"\b(?:inclusive|both included|including the limits)\b", "de": r"einschließlich|inklusive",
     "fr": r"\binclus(?:e|es)?\b", "es": r"incluidos|inclusive|incluido", "it": r"\binclus[io]\b|compresi",
     "pt": r"inclusive|incluídos", "zh-Hans": r"含|包括", "zh-Hant": r"含|包括",
-    "ja": r"以上.{0,30}以下|含む|含め|から.{0,20}まで", "ko": r"이상.{0,30}이하|포함", "hi": r"सहित|समेत|शामिल",
+    "ja": r"[0-9][^、。]{0,8}以上[^、。]{0,12}以下|含む|含め|から.{0,20}まで", "ko": r"이상.{0,30}이하|포함", "hi": r"सहित|समेत|शामिल",
 }
 _INCLUSIVE_RANGE_RE = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in _INCLUSIVE_RANGE.items()}
 
@@ -471,7 +471,7 @@ def boundary_problem(source: str, target: str, source_language: str,
                      target_language: str) -> str | None:
     source_range, target_range = _INCLUSIVE_RANGE_RE.get(source_language), _INCLUSIVE_RANGE_RE.get(target_language)
     if source_range and target_range and source_range.search(source) and not target_range.search(target) \
-            and not (_INCLUSIVE.get(target_language) and re.search(r"at least|at most|mindestens|höchstens|au moins|au plus",
+            and not (_INCLUSIVE.get(target_language) and re.search(r"at least|at most|or more|or less|mindestens|höchstens|au moins|au plus",
                                                                     target, re.IGNORECASE)):
         return "INCLUSIVE_LOST"
     if source_language not in _STRICT or target_language not in _STRICT:

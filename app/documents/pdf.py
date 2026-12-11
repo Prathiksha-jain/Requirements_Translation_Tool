@@ -31,6 +31,7 @@ _TEXTUAL_WRAP_CATEGORIES = frozenset((
     ProtectionCategory.TECHNICAL_IDENTIFIER, ProtectionCategory.REQUIREMENT_ID,
     ProtectionCategory.CODE_EXPRESSION,
 ))
+_UNSPACED_SCRIPT = re.compile(r'[\u3001-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff01-\uff5e]')
 _ASCII_FRAGMENT = re.compile(r'[A-Za-z0-9_.-]+')
 
 
@@ -44,6 +45,15 @@ def _join_visual_wrap(left: str, right: str) -> str:
     if not left or not right:
         return left + right
     if left[-1].isspace() or right[0].isspace():
+        return left + right
+    # Japanese and Chinese have no word spaces, so a wrapped line continues the
+    # same word ("フェールセー" + "フ"). Korean is excluded: it uses spaces.
+    if _UNSPACED_SCRIPT.fullmatch(left[-1]) and _UNSPACED_SCRIPT.fullmatch(right[0]):
+        return left + right
+    # "、E" + "NG_SPEED_SIG": a Latin identifier broken inside unspaced text.
+    broken = re.search(r'([A-Z][A-Z0-9]*)$', left)
+    if (broken and broken.start() and _UNSPACED_SCRIPT.fullmatch(left[broken.start() - 1])
+            and re.match(r'[A-Z0-9]+_[A-Z0-9_]+', right)):
         return left + right
     if not (_WRAP_CHARACTER.fullmatch(left[-1])
             and _WRAP_CHARACTER.fullmatch(right[0])):
