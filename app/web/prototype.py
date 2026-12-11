@@ -22,7 +22,8 @@ from app.validation.meaning import check_meaning
 from app.domain.exceptions import EngineOutputError
 from app.protection.exceptions import PlaceholderIntegrityError
 from app.translation.language_quality import (boundary_hints, boundary_problem, modality_problem, protected_prose,
-                                              strength_problem, timing_problem, while_hints, grammar_problem)
+                                              strength_problem, timing_problem, while_hints, grammar_problem,
+                                              phrase_problem, english_phrase_hints, japanese_modal_hints)
 from app.translation.structured.slots import StructuredOutputError
 
 # Output-validation failures that another model may get right.
@@ -42,6 +43,8 @@ STRENGTH_FEEDBACK = {
         "'inclusive', German 'einschließlich', French 'inclus', Chinese 含边界值, Japanese 以上〜以下, Korean 이상 〜 이하)."),
     "COMPARISON_MISSING": ("The source compares a value with a limit (more than / less than / at least / at most / "
         "between). Keep that comparison word in the translation; never drop it."),
+    "PHRASE_WRONG": ("A phrase was given a different meaning. 'either A or B' is a plain OR; 'without interruption' "
+        "means continuously; 'below X' means less than X."),
     "BROKEN_GRAMMAR": ("The previous translation had a broken construction. Write fully grammatical sentences: join "
         "verb and modal correctly (Japanese 無効にしなければならない, not 無効にするしなければならない) and write German "
         "comparisons as 'größer als 90°' / 'unter 8 V', never '90° größer ist' / '8 V unterhalb liegt'."),
@@ -105,7 +108,9 @@ class PrototypeTranslator:
         source, target = str(unit.source_language), str(unit.target_language)
         terms = self.glossary.required_terms(unit.source_text, source, target)
         similar = self.memory.similar(source, target, unit.source_text) if self.settings.use_translation_memory else []
-        hints = (boundary_hints(unit.source_text, source) + while_hints(unit.source_text, source)) if target != source else ()
+        hints = (boundary_hints(unit.source_text, source) + while_hints(unit.source_text, source)
+                 + english_phrase_hints(unit.source_text, source, target)
+                 + japanese_modal_hints(unit.source_text, source, target)) if target != source else ()
         return Guidance(terms=tuple(terms), memory=tuple(similar), hints=hints)
 
     def memory_match(self, unit: TranslationUnit) -> dict | None:
@@ -207,7 +212,7 @@ class PrototypeTranslator:
         """Deterministic meaning problems worth one corrective retry."""
         source, target = protected_prose(unit.source_text), protected_prose(translation)
         languages = (str(unit.source_language), str(unit.target_language))
-        for check in (strength_problem, boundary_problem, modality_problem, timing_problem, grammar_problem):
+        for check in (strength_problem, boundary_problem, modality_problem, timing_problem, grammar_problem, phrase_problem):
             problem = check(source, target, *languages)
             if problem:
                 return problem

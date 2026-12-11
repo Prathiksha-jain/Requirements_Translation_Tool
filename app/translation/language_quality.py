@@ -405,6 +405,14 @@ def strength_problem(source: str, target: str, source_language: str,
             target = _without_prohibitions(target, target_language)
         if source_pattern and target_pattern and source_pattern.search(source) and not target_pattern.search(target):
             return code
+        # A source whose only modal is a recommendation must not gain a "shall"
+        # ("... 望ましい" applies to the whole sentence). Hindi words are ambiguous.
+        if (table is _RECOMMENDATION and "hi" not in (source_language, target_language)
+                and source_pattern and source_pattern.search(source)
+                and source_language in _OBLIGATION and target_language in _OBLIGATION
+                and not _OBLIGATION[source_language].search(source)
+                and _OBLIGATION[target_language].search(target)):
+            return code
     return None
 
 
@@ -426,7 +434,7 @@ STRICT = {
 }
 INCLUSIVE = {
     "en": r"\b(?:at least|at most|minimum|maximum|inclusive|both included|within|no later than|or more|or greater|or higher|or less|or lower|or fewer|not less than|not more than|no less than|no more than|minimum of|maximum of)\b",
-    "ja": r"[0-9][^、。]{0,8}以[上下]|少なくとも|最低|最大|から.{0,20}まで|以内|～|〜",
+    "ja": r"(?<=[\s0-9A-Za-z%℃°日回名倍個年月])以[上下]|少なくとも|最低|最大|から.{0,20}まで|以内|～|〜",
     "zh-Hans": r"以上|以下|不低于|不高于|不少于|不多于|至少|至多|不小于|不大于",
     "zh-Hant": r"以上|以下|不低於|不高於|不少於|不多於|至少|至多|不小於|不大於",
     "ko": r"이상|이하|최소|최대|이내",
@@ -462,7 +470,7 @@ _INCLUSIVE_RANGE = {
     "en": r"\b(?:inclusive|both included|including the limits)\b", "de": r"einschließlich|inklusive",
     "fr": r"\binclus(?:e|es)?\b", "es": r"incluidos|inclusive|incluido", "it": r"\binclus[io]\b|compresi",
     "pt": r"inclusive|incluídos", "zh-Hans": r"含|包括", "zh-Hant": r"含|包括",
-    "ja": r"[0-9][^、。]{0,8}以上[^、。]{0,12}以下|含む|含め|から.{0,20}まで", "ko": r"이상.{0,30}이하|포함", "hi": r"सहित|समेत|शामिल",
+    "ja": r"(?<=[\s0-9A-Za-z%℃°日回名倍個年月])以上[^、。]{0,12}以下|含む|含め|から.{0,20}まで", "ko": r"이상.{0,30}이하|포함", "hi": r"सहित|समेत|शामिल",
 }
 _INCLUSIVE_RANGE_RE = {code: re.compile(pattern, re.IGNORECASE) for code, pattern in _INCLUSIVE_RANGE.items()}
 
@@ -470,7 +478,8 @@ _INCLUSIVE_RANGE_RE = {code: re.compile(pattern, re.IGNORECASE) for code, patter
 def boundary_problem(source: str, target: str, source_language: str,
                      target_language: str) -> str | None:
     source_range, target_range = _INCLUSIVE_RANGE_RE.get(source_language), _INCLUSIVE_RANGE_RE.get(target_language)
-    if source_range and target_range and source_range.search(source) and not target_range.search(target) \
+    if source_range and target_range and source_range.search(
+            re.sub(r"から.{0,20}まで", " ", source) if source_language == "ja" else source) and not target_range.search(target) \
             and not (_INCLUSIVE.get(target_language) and re.search(r"at least|at most|or more|or less|mindestens|höchstens|au moins|au plus",
                                                                     target, re.IGNORECASE)):
         return "INCLUSIVE_LOST"
@@ -498,6 +507,7 @@ WARNING_TEXT = {
     "PERMISSION_CHANGED": "The source is a permission (may / てもよい), but the translation does not say so.",
     "INCLUSIVE_LOST": "The source says the range includes its limits (inclusive), but the translation does not.",
     "COMPARISON_MISSING": "The source compares a value (more than / at least ...), but the translation has no comparison word.",
+    "PHRASE_WRONG": "A phrase was mistranslated into a different meaning (for example Spanish 'si bien' = although, for 'either').",
     "BROKEN_GRAMMAR": "The sentence has a broken construction (for example 無効にするしなければならない, or German '90° größer ist' without 'als').",
     "WHILE_BECAME_UNTIL": "The source says 'while / as long as', but the translation says 'until', which can invert the requirement.",
     "COMPARISON_BOUNDARY": "Comparison boundary changed: 'more than / less than' (strict) and 'at least / at most' (inclusive, 以上/以下/이상/이하) are not interchangeable.",
@@ -536,7 +546,7 @@ def review_warnings(source: str, target: str, source_language: str,
             codes.append(redundancy)
     except ProtectionError:
         pass
-    for check in (modality_problem, strength_problem, boundary_problem, timing_problem, grammar_problem):
+    for check in (modality_problem, strength_problem, boundary_problem, timing_problem, grammar_problem, phrase_problem):
         found = check(protected_prose(source), protected_prose(target), source_language, target_language)
         if found:
             codes.append(found)
@@ -619,3 +629,76 @@ _GRAMMAR = {"ja": re.compile(r"(?:する|しる|える|いる|させる|れる)(
 def grammar_problem(source: str, target: str, source_language: str, target_language: str) -> str | None:
     pattern = _GRAMMAR.get(target_language)
     return "BROKEN_GRAMMAR" if pattern and pattern.search(target) else None
+
+
+# English phrases the local models translate badly, with the exact wording to
+# use per target. Each applies only when the phrase is in the source.
+_ENGLISH_PHRASES = (
+    (r"\bshould\b", "'should' is a recommendation", {
+        "ja": "〜することが望ましい", "zh-Hans": "宜", "zh-Hant": "宜", "ko": "〜하는 것이 바람직하다", "de": "sollte",
+        "fr": "devrait", "es": "debería", "it": "dovrebbe", "pt": "deveria", "hi": "〜करना वांछनीय है"}),
+    (r"\b(?:greater|more|longer|higher) than\b|\bexceeds?\b", "'more than / greater than X' is strict", {
+        "ja": "Xを超える", "zh-Hans": "超过X / 大于X", "zh-Hant": "超過X / 大於X", "ko": "X를 초과", "de": "größer als X / mehr als X",
+        "fr": "supérieur à X / plus de X", "es": "mayor que X / más de X", "it": "maggiore di X / più di X",
+        "pt": "maior que X / mais de X", "hi": "X से अधिक"}),
+    (r"\b(?:below|less than|lower than)\b", "'below / less than X' is strict", {
+        "ja": "X未満", "zh-Hans": "低于X / 小于X", "zh-Hant": "低於X / 小於X", "ko": "X 미만", "de": "unter X / kleiner als X",
+        "fr": "inférieur à X", "es": "inferior a X", "it": "inferiore a X", "pt": "inferior a X", "hi": "X से कम"}),
+    (r"\beither\b.+\bor\b", "'either A or B' is a plain OR", {
+        "ja": "AまたはBのいずれか", "zh-Hans": "A或B中任一", "zh-Hant": "A或B中任一", "ko": "A 또는 B 중 하나",
+        "de": "entweder A oder B", "fr": "soit A, soit B", "es": "A o B (nunca 'si bien')", "it": "A oppure B", "pt": "A ou B",
+        "hi": "A या B में से कोई भी"}),
+    (r"\bwithout interruption\b|\buninterrupted|\bcontinuously\b", "'without interruption' means", {
+        "ja": "途切れることなく継続", "zh-Hans": "不间断地持续", "zh-Hant": "不間斷地持續", "ko": "중단 없이 지속", "de": "ohne Unterbrechung",
+        "fr": "sans interruption", "es": "sin interrupción", "it": "senza interruzione", "pt": "sem interrupção",
+        "hi": "बिना रुकावट लगातार"}),
+    (r"\bsimultaneously\b", "'simultaneously' means", {
+        "ja": "同時に", "zh-Hans": "同时", "zh-Hant": "同時", "ko": "동시에", "de": "gleichzeitig", "fr": "simultanément",
+        "es": "simultáneamente", "it": "contemporaneamente", "pt": "simultaneamente", "hi": "एक साथ"}),
+)
+
+
+def english_phrase_hints(source: str, source_language: str, target_language: str) -> tuple[str, ...]:
+    if source_language != "en":
+        return ()
+    return tuple(f"{meaning}: {words[target_language]}" for pattern, meaning, words in _ENGLISH_PHRASES
+                 if target_language in words and re.search(pattern, source, re.IGNORECASE))
+
+
+# Phrases that are always wrong for the given English wording.
+_WRONG_PHRASE = {
+    "es": (re.compile(r"\beither\b", re.IGNORECASE), re.compile(r"\bsi bien\b", re.IGNORECASE)),
+    "ja": (re.compile(r"without interruption", re.IGNORECASE), re.compile(r"続かずに|継続せずに")),
+    "de": (re.compile(r"\b(?:below|less than)\b", re.IGNORECASE), re.compile(r"\bunterlieg(?:t|en)\b")),
+}
+
+
+def phrase_problem(source: str, target: str, source_language: str, target_language: str) -> str | None:
+    """Known mistranslations from English, plus key qualifiers that vanished."""
+    if source_language != "en":
+        return None
+    wrong = _WRONG_PHRASE.get(target_language)
+    if wrong and wrong[0].search(source) and wrong[1].search(target):
+        return "PHRASE_WRONG"
+    if target_language in _STRICT:
+        # Two or more strict limits in English need at least two in the target.
+        count = len(_STRICT["en"].findall(source))
+        found = len(_STRICT[target_language].findall(target))
+        if target_language == "de":
+            found += len(re.findall(r"\b(?:unter|über)\b", target))
+        if target_language == "ja":
+            found += target.count("より")
+        if count >= 2 and found < count and target_language in ("de", "ja"):
+            return "COMPARISON_MISSING"
+    return None
+
+
+def japanese_modal_hints(source: str, source_language: str, target_language: str) -> tuple[str, ...]:
+    if source_language != "ja" or target_language != "en":
+        return ()
+    hints = []
+    if re.search(r"すること[。）]?\s*$", source.strip()):
+        hints.append("The ending '〜すること' is a mandatory requirement: write a full sentence with 'shall'.")
+    if "望ましい" in source and not _OBLIGATION["ja"].search(source):
+        hints.append("'〜することが望ましい' covers the whole sentence: use 'should' for every action and never 'shall'.")
+    return tuple(hints)

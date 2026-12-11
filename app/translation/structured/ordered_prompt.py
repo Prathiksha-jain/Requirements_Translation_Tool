@@ -32,7 +32,7 @@ MODALITY = {
     "zh-Hans": "a mandatory requirement (shall/must) must use 必须 or 应; a recommendation (should) uses 宜 or 建议; a permission (may) uses 可以; a prohibition (shall not) uses 不得 or 禁止.",
     "zh-Hant": "a mandatory requirement (shall/must) must use 必須 or 應; a recommendation (should) uses 宜 or 建議; a permission (may) uses 可以; a prohibition (shall not) uses 不得 or 禁止.",
     "ko": "a mandatory requirement (shall/must) must use ~해야 한다; a recommendation (should) uses ~하는 것이 바람직하다; a permission (may) uses ~할 수 있다; a prohibition (shall not) uses ~해서는 안 된다.",
-    "hi": "a mandatory requirement (shall/must) must use ... करना होगा or अवश्य; a recommendation (should) uses ... चाहिए; a permission (may) uses ... सकता है; a prohibition (shall not) uses ... नहीं करना होगा or निषिद्ध.",
+    "hi": "a mandatory requirement (shall/must) must use ... करना होगा or अवश्य; a recommendation (should) uses ... करना वांछनीय है; a permission (may) uses ... सकता है; a prohibition (shall not) uses ... नहीं करना होगा or निषिद्ध.",
     "es": "a mandatory requirement (shall/must) must use deberá or debe; a recommendation (should) uses debería; a permission (may) uses podrá or puede; a prohibition (shall not) uses no deberá.",
     "de": "a mandatory requirement (shall/must) must use muss; a recommendation (should) uses sollte; a permission (may) uses darf or kann; a prohibition (shall not) uses darf nicht.",
     "fr": "a mandatory requirement (shall/must) must use doit; a recommendation (should) uses devrait; a permission (may) uses peut; a prohibition (shall not) uses ne doit pas.",

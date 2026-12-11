@@ -424,3 +424,26 @@ def test_japanese_ika_without_a_value_is_not_a_comparison():
     assert check("ECU（以下「本ECU」という。）の要求を定める。", "It defines the ECU (hereinafter this ECU).", "ja", "en") is None
     assert check("2 MPa以上であり、かつ5 km/h以下の場合", "2 MPa or more and 5 km/h or less", "ja", "en") is None
     assert check("9 V以上16 V以下", "more than 9 V", "ja", "en") is not None
+
+
+def test_english_phrase_hints_and_known_mistranslations():
+    from app.translation.language_quality import english_phrase_hints, phrase_problem
+    source = "If either A exceeds 110 °C or B is below 8 V for 2 s without interruption"
+    assert any("si bien" in hint for hint in english_phrase_hints(source, "en", "es"))
+    assert english_phrase_hints(source, "ja", "en") == ()
+    assert phrase_problem(source, "Si bien A supera 110 °C o B es inferior a 8 V", "en", "es") == "PHRASE_WRONG"
+    assert phrase_problem(source, "Wenn A 110 °C überschreitet oder B 8 V unterliegt", "en", "de") == "PHRASE_WRONG"
+    good = "Wenn entweder A 110 °C überschreitet oder B unter 8 V liegt"
+    assert phrase_problem(source, good, "en", "de") is None
+    missing = phrase_problem("X exceeds 4 m/s² and Y is greater than 90°", "X 4 m/s² überschreitet und Y 90° beträgt", "en", "de")
+    assert missing == "COMPARISON_MISSING"
+
+
+def test_recommendation_must_not_gain_a_shall():
+    from app.translation.language_quality import boundary_problem, japanese_modal_hints, strength_problem
+    ja = "BMSは両者を比較し、異常と判定することが望ましい。"
+    assert strength_problem(ja, "The BMS shall compare both, and it is desirable to determine an error.", "ja", "en") == "RECOMMENDATION_CHANGED"
+    assert strength_problem(ja, "The BMS should compare both and determine an error.", "ja", "en") is None
+    assert len(japanese_modal_hints(ja, "ja", "en")) == 1
+    assert "shall" in japanese_modal_hints("発火を防止すること。", "ja", "en")[0]
+    assert boundary_problem("状態からの復帰は、次回ONまで行わない", "Recovery shall not occur until next ON", "ja", "en") is None
